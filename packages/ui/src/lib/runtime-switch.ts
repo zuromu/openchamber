@@ -186,7 +186,8 @@ export const switchRuntimeEndpoint = (options: { apiBaseUrl: string; clientToken
   });
   if (options.relay) {
     activateRelayTunnel(options.relay);
-  } else {
+  } else if (runtimeChanged || apiBaseUrl !== previousApiBaseUrl) {
+    // Refreshing credentials or headers for the runtime already in use must not tear down its tunnel.
     deactivateRelayTunnel();
   }
   void refreshRuntimeUrlAuthToken().catch(() => {});

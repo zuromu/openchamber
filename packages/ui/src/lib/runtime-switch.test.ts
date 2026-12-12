@@ -13,6 +13,7 @@ import {
   activateRelayTunnel,
   deactivateRelayTunnel,
   getActiveRelayDescriptor,
+  getActiveRelayTunnel,
 } from './relay/runtime-tunnel';
 
 describe('runtime endpoint switching', () => {
@@ -65,6 +66,35 @@ describe('runtime endpoint switching', () => {
       expect(exposed).not.toBe(descriptor);
       expect(exposed?.hostEncPubJwk).not.toBe(descriptor.hostEncPubJwk);
     } finally {
+      deactivateRelayTunnel();
+    }
+  });
+
+  test('keeps the active relay tunnel when only the credentials change on the same runtime', () => {
+    const previousFetch = globalThis.fetch;
+    const descriptor = {
+      relayUrl: 'wss://relay.example.com',
+      serverId: 'server-1',
+      hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'public-x', y: 'public-y' },
+      grant: 'one-time-secret',
+    };
+
+    try {
+      globalThis.fetch = async () => new Response(null, { status: 404 });
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://relay-host.example', runtimeKey: 'host:relay' });
+      activateRelayTunnel(descriptor);
+      const tunnel = getActiveRelayTunnel();
+      expect(tunnel).not.toBeNull();
+
+      switchRuntimeEndpoint({
+        apiBaseUrl: 'https://relay-host.example',
+        runtimeKey: 'host:relay',
+        clientToken: 'renewed-token',
+      });
+
+      expect(getActiveRelayTunnel()).toBe(tunnel);
+    } finally {
+      globalThis.fetch = previousFetch;
       deactivateRelayTunnel();
     }
   });
