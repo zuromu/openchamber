@@ -11,6 +11,7 @@ import { collectSelectionOverlayRects } from '@/lib/selectionOverlayRects';
 import { getTypeToCommentText } from '@/lib/typeToComment';
 import { InlineCommentInput } from './InlineCommentInput';
 import { SelectionCommentPopup } from './SelectionCommentPopup';
+import { selectionStartsIn } from './selectionRange';
 
 interface FilePreviewCommentMenuProps {
   containerRef: React.RefObject<HTMLElement | null>;
@@ -58,7 +59,7 @@ export function FilePreviewCommentMenu({ containerRef, filePath, fileContent }: 
         return;
       }
       const range = selection.getRangeAt(0);
-      if (!container.contains(range.commonAncestorContainer)) {
+      if (!selectionStartsIn(container, range)) {
         hide();
         return;
       }
