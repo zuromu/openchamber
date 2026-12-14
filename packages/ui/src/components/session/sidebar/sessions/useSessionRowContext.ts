@@ -34,13 +34,14 @@ export function useSessionRowContext({
   projectRootDirectory,
 }: SessionRowContextInput) {
   const session = node.session;
+  const labelProjectId = sessionProjectId ?? projectId;
   const projectLabelFromStore = useProjectsStore(
     React.useCallback((state) => {
-      if (secondaryMeta?.projectLabel || !projectId) return null;
-      const project = state.projects.find((entry) => entry.id === projectId);
+      if (secondaryMeta?.projectLabel || !labelProjectId) return null;
+      const project = state.projects.find((entry) => entry.id === labelProjectId);
       if (!project) return null;
       return project.label?.trim() || formatDirectoryName(normalizePath(project.path) ?? project.path, null) || project.path;
-    }, [projectId, secondaryMeta?.projectLabel]),
+    }, [labelProjectId, secondaryMeta?.projectLabel]),
   );
   const timelineProject = useProjectsStore(
     React.useCallback((state) => {
