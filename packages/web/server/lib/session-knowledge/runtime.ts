@@ -117,6 +117,9 @@ export const DISPATCH_GUIDANCE = "To hand work to another session, call tools.op
 export const WAKE_REPLY_GUIDANCE = "When a background result or another session wakes you, the chat folds your earlier replies to the same user message into one line each."
   + " So the reply you end such a turn with repeats what still waits on the user: an unanswered question, a decision, a step only they can take.";
 
+export const WAKE_REPLY_GUIDANCE_OPEN = "When a background result or another session wakes you, your earlier replies stay visible in the chat."
+  + " So the reply you end such a turn with says what changed since your last one, instead of repeating what is still pending.";
+
 export const directToolsGuidance = (names: string[]) => (names.length === 1
   ? `${names[0]} is a direct tool call: never call it from inside a Code Mode execute script, where it does not exist.`
   : `${names.join(', ')} are direct tool calls: never call them from inside a Code Mode execute script, where they do not exist.`);
@@ -235,14 +238,14 @@ const directToolNames = ({ rendering, secrets, workflows }: Pick<GuidanceOptions
   workflows ? WORKFLOW_TOOL : '',
 ].filter(Boolean);
 
-const buildGuidance = ({ linking, naming, rendering, secrets, workflows, projectActions, heavyRunHelper, lead = false }: GuidanceOptions) => {
+const buildGuidance = ({ linking, naming, rendering, secrets, workflows, projectActions, keepEarlierReplies = true, heavyRunHelper, lead = false }: GuidanceOptions) => {
   const directTools = directToolNames({ rendering, secrets, workflows });
   return [
     heavyRunHelper && `Before starting a build, simulator, test suite or stand here, run ${heavyRunHelper} wait "short label" through your shell with a short foreground timeout. A queued wait becomes a background shell and wakes you when admitted. Its result names the ticket. Run the same helper with claim TICKET -- EXECUTABLE ARGS to start the job. Keep the command in the foreground of that shell for its whole lifetime. The helper's status command shows running and waiting labels in order.`,
     linking ? SESSION_LINK_GUIDANCE : '',
     linking && naming ? WORK_NAME_GUIDANCE : '',
     linking && !lead ? DISPATCH_GUIDANCE : '',
-    linking && !lead ? WAKE_REPLY_GUIDANCE : '',
+    linking && !lead ? (keepEarlierReplies ? WAKE_REPLY_GUIDANCE_OPEN : WAKE_REPLY_GUIDANCE) : '',
     rendering ? UI_BLOCKS_GUIDANCE : '',
     rendering ? RENDER_PAGE_GUIDANCE : '',
     rendering ? REPLY_COMMAND_GUIDANCE : '',
@@ -253,10 +256,10 @@ const buildGuidance = ({ linking, naming, rendering, secrets, workflows, project
   ].filter(Boolean).join('\n\n');
 };
 
-export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, naming = false, rendering = false, secrets = false, workflows = false, projectActions = false, heavyRunHelper, checkout = null, responseStyleInstruction, extensions, lead }: KnowledgeInput) => {
+export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, naming = false, rendering = false, secrets = false, workflows = false, projectActions = false, keepEarlierReplies = true, heavyRunHelper, checkout = null, responseStyleInstruction, extensions, lead }: KnowledgeInput) => {
   const entries: KnowledgeEntries = {
     [KNOWLEDGE_ENTRY_KEYS.memory]: truncate(buildMemoryBlock(memory)),
-    [KNOWLEDGE_ENTRY_KEYS.guidance]: buildGuidance({ linking, naming, rendering, secrets, workflows, projectActions, heavyRunHelper, lead: linking && Boolean(lead) }),
+    [KNOWLEDGE_ENTRY_KEYS.guidance]: buildGuidance({ linking, naming, rendering, secrets, workflows, projectActions, keepEarlierReplies, heavyRunHelper, lead: linking && Boolean(lead) }),
   };
   if (notes && plans) entries[KNOWLEDGE_ENTRY_KEYS.pinned] = truncate(buildPinnedBlock({ notes, plans }));
   if (responseStyleInstruction !== undefined) {
@@ -292,6 +295,7 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     isSecretRequestAvailable = async () => false,
     isWorkflowAvailable = async () => false,
     hasProjectActions = async () => false,
+    readKeepEarlierReplies = null,
     readExtensionInstructions = async () => '',
     readLeadBrief = null,
     readSessionMetadata = null,
@@ -404,8 +408,11 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     const secrets = has(SECRET_TOOL) && await Promise.resolve(isSecretRequestAvailable()).catch(() => false);
     const workflows = has(WORKFLOW_TOOL) && await Promise.resolve(isWorkflowAvailable()).catch(() => false);
     const projectActions = has(ACTIONS_TOOL) && Boolean(directory) && await Promise.resolve(hasProjectActions(directory)).catch(() => false);
+    const keepEarlierReplies = linking && readKeepEarlierReplies
+      ? await Promise.resolve(readKeepEarlierReplies()).catch(() => true)
+      : true;
 
-    return { notes, plans, memory, linking, naming, rendering, secrets, workflows, projectActions, heavyRunHelper: dependencies.heavyRunHelper?.(directory), checkout, toolHost };
+    return { notes, plans, memory, linking, naming, rendering, secrets, workflows, projectActions, keepEarlierReplies, heavyRunHelper: dependencies.heavyRunHelper?.(directory), checkout, toolHost };
   };
 
   const collectSummary = async (directory: string, pins: SessionPins = { notes: [], plans: [] }): Promise<KnowledgeSummary> => {

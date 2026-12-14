@@ -12,6 +12,7 @@ interface ToolSettings {
   agentControlToolEnabled?: unknown;
   agentRenderToolEnabled?: unknown;
   agentSecretToolEnabled?: unknown;
+  keepEarlierReplies?: unknown;
 }
 
 type ManagedKnowledgeDependencies = Pick<SessionKnowledgeDependencies,
@@ -79,6 +80,7 @@ export const createManagedSessionKnowledgeRuntime = ({
     isSecretRequestAvailable: toolSettingOn('agentSecretToolEnabled'),
     isWorkflowAvailable: isWorkflowToolEnabled,
     hasProjectActions,
+    readKeepEarlierReplies: async () => (await readSettings().catch(() => null))?.keepEarlierReplies !== false,
     instructionEntries: {
       put: (sessionID, directory, key, value) => openCodeSessionClient(directory)
         .experimental.session.instructions.entry.put({ sessionID, key, value }),

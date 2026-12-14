@@ -41,7 +41,7 @@ const createRuntime = (overrides = {}) => {
   };
   for (const key of [
     'readSessionMetadata', 'persistSessionMetadata', 'isAgentMemoryEnabled', 'isToolHost', 'readAgentRules', 'isMemoryToolAvailable', 'isSessionLinkingAvailable',
-    'isPageRenderingAvailable', 'isSecretRequestAvailable', 'isWorkflowAvailable', 'readCheckoutBranch', 'readPlaceholderBranch', 'instructionEntries', 'isWorkNamingAvailable', 'hasProjectActions',
+    'isPageRenderingAvailable', 'isSecretRequestAvailable', 'isWorkflowAvailable', 'readCheckoutBranch', 'readPlaceholderBranch', 'instructionEntries', 'isWorkNamingAvailable', 'hasProjectActions', 'readKeepEarlierReplies',
   ]) {
     if (key in overrides) dependencies[key] = overrides[key];
   }
@@ -138,6 +138,22 @@ describe('writing the knowledge into a session', () => {
     managed = true;
     await runtime.sync('ses_local', DIRECTORY);
     expect(issued.get(GUIDANCE)).toContain('heavy.cjs');
+  });
+  test('reads whether earlier replies are kept from settings for the wake guidance', async () => {
+    const issued = new Map();
+    const runtime = createManagedSessionKnowledgeRuntime({
+      isManagedOpenCode: () => true, readExternalBridgeToken: () => null,
+      readSettings: async () => ({ keepEarlierReplies: true }), isAgentMemoryEnabled: async () => false,
+      isWorkflowToolEnabled: async () => false, hasProjectActions: async () => false,
+      listWorktrees: async () => [], resolveProjectId: async () => null,
+      openCodeSessionClient: () => ({ ...agentClient({ build: [] }), experimental: { session: { instructions: { entry: {
+        put: async ({ key, value }) => issued.set(key, value),
+        remove: async ({ key }) => issued.delete(key),
+      } } } } }),
+    });
+    await runtime.sync('ses_a', DIRECTORY);
+    expect(issued.get(GUIDANCE)).not.toContain(WAKE_REPLY_GUIDANCE);
+    expect(issued.get(GUIDANCE)).toContain('earlier replies stay visible');
   });
   test('puts each source under its own key and removes the empty ones', async () => {
     const instructionEntries = createEntriesStub();
@@ -253,6 +269,7 @@ describe('when to link', () => {
     const runtime = createRuntime({
       isSessionLinkingAvailable: async () => true,
       isMemoryToolAvailable: async () => false,
+      readKeepEarlierReplies: async () => false,
       projectContextRuntime: { readContext: async () => ({ notes: [], todos: [], plans: [] }) },
     });
     const entries = await entriesFor(runtime, NO_PINS);
@@ -260,6 +277,20 @@ describe('when to link', () => {
     expect(entries[GUIDANCE]).toBe(`${SESSION_LINK_GUIDANCE}\n\n${DISPATCH_GUIDANCE}\n\n${WAKE_REPLY_GUIDANCE}`);
     expect(entries[PINNED]).toBe('');
     expect(entries[MEMORY]).toBe('');
+  });
+
+  test('the wake guidance matches whether earlier replies are folded or kept', async () => {
+    const base = {
+      isSessionLinkingAvailable: async () => true,
+      isMemoryToolAvailable: async () => false,
+      projectContextRuntime: { readContext: async () => ({ notes: [], todos: [], plans: [] }) },
+    };
+    const folded = await entriesFor(createRuntime({ ...base, readKeepEarlierReplies: async () => false }), NO_PINS);
+    expect(folded[GUIDANCE]).toContain(WAKE_REPLY_GUIDANCE);
+
+    const kept = await entriesFor(createRuntime({ ...base, readKeepEarlierReplies: async () => true }), NO_PINS);
+    expect(kept[GUIDANCE]).not.toContain(WAKE_REPLY_GUIDANCE);
+    expect(kept[GUIDANCE]).toContain('earlier replies stay visible');
   });
 
   test('dispatch names the Code Mode call path and leaves subagent work alone', () => {
@@ -313,6 +344,7 @@ describe('which tools the answering agent may use', () => {
     isWorkflowAvailable: async () => true,
     hasProjectActions: async () => true,
     readCheckoutBranch: async () => 'main',
+    readKeepEarlierReplies: async () => false,
   };
   const toldWith = async (rules) => {
     const instructionEntries = createEntriesStub();
@@ -860,8 +892,8 @@ describe('lead', () => {
   test('tells a lead how to lead and what its brief says, and nobody else', () => {
     const lead = buildKnowledgeEntries({ ...base, linking: true, lead: { brief: '# Goal\nShip it' } });
     expect(lead[KNOWLEDGE_ENTRY_KEYS.lead]).toContain('You are a lead');
-    const leadGuidance = buildKnowledgeEntries({ ...base, linking: true, workflows: true, lead: { brief: null } })[KNOWLEDGE_ENTRY_KEYS.guidance];
-    const plainGuidance = buildKnowledgeEntries({ ...base, linking: true, workflows: true, lead: null })[KNOWLEDGE_ENTRY_KEYS.guidance];
+    const leadGuidance = buildKnowledgeEntries({ ...base, linking: true, workflows: true, keepEarlierReplies: false, lead: { brief: null } })[KNOWLEDGE_ENTRY_KEYS.guidance];
+    const plainGuidance = buildKnowledgeEntries({ ...base, linking: true, workflows: true, keepEarlierReplies: false, lead: null })[KNOWLEDGE_ENTRY_KEYS.guidance];
     for (const general of [DISPATCH_GUIDANCE, WAKE_REPLY_GUIDANCE, WORKFLOW_GUIDANCE]) {
       expect(leadGuidance).not.toContain(general);
       expect(plainGuidance).toContain(general);
