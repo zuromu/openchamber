@@ -18,6 +18,31 @@ interface FilePreviewCommentMenuProps {
   fileContent: string;
 }
 
+/**
+ * The part of `range` that lies inside `container`, or null when the selection
+ * does not touch it. A triple-click on the last block leaves the range end just
+ * past the container, so checking the whole range's common ancestor rejects a
+ * selection whose every character is inside it.
+ */
+const clipRangeToContainer = (range: Range, container: HTMLElement): Range | null => {
+  const containerStart = document.createRange();
+  containerStart.selectNodeContents(container);
+  containerStart.collapse(true);
+  const containerEnd = document.createRange();
+  containerEnd.selectNodeContents(container);
+  containerEnd.collapse(false);
+  if (range.compareBoundaryPoints(Range.START_TO_START, containerEnd) > 0) return null;
+  if (range.compareBoundaryPoints(Range.END_TO_END, containerStart) < 0) return null;
+  const clipped = range.cloneRange();
+  if (clipped.compareBoundaryPoints(Range.START_TO_START, containerStart) < 0) {
+    clipped.setStart(container, 0);
+  }
+  if (clipped.compareBoundaryPoints(Range.END_TO_END, containerEnd) > 0) {
+    clipped.setEnd(container, container.childNodes.length);
+  }
+  return clipped;
+};
+
 export function FilePreviewCommentMenu({ containerRef, filePath, fileContent }: FilePreviewCommentMenuProps) {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
@@ -52,18 +77,18 @@ export function FilePreviewCommentMenu({ containerRef, filePath, fileContent }: 
     const handleSelectionChange = () => {
       if (commentModeRef.current) return;
       const selection = window.getSelection();
-      const text = selection?.toString().trim() ?? '';
-      if (!selection || !text || selection.rangeCount === 0) {
+      if (!selection || selection.rangeCount === 0) {
         hide();
         return;
       }
-      const range = selection.getRangeAt(0);
-      if (!container.contains(range.commonAncestorContainer)) {
+      const range = clipRangeToContainer(selection.getRangeAt(0), container);
+      const text = range?.toString().trim() ?? '';
+      if (!range || !text) {
         hide();
         return;
       }
       const rect = range.getBoundingClientRect();
-      selectionRangeRef.current = range.cloneRange();
+      selectionRangeRef.current = range;
       setSelectedText(text);
       setAnchor({ x: rect.left + rect.width / 2, y: rect.top - 10 });
     };
