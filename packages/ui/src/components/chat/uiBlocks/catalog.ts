@@ -277,14 +277,39 @@ const parseProblems = (parsed: UiBlockParse): string[] => {
   return parsed.kind === 'ready' ? parsed.dropped : [];
 };
 
+type ParsedProgram = ReturnType<ReturnType<typeof parserFor>['parse']>;
+
+const parserErrors = (result: ParsedProgram): string[] =>
+  result.meta.errors
+    .filter((error) => !(error.component === 'Details' && error.path === '/children' && error.code === 'missing-required'))
+    .map((error) => [error.component, error.path].filter(Boolean).join(' ') + `: ${error.message}`);
+
 const INCOMPLETE_ERROR = 'The block ends in the middle of a statement';
 
 function parseProgram(source: string, complete: boolean, salvage: boolean, extensions: ExtensionBlocks): UiBlockParse {
-  const result = parserFor(extensions).parse(source);
-  const errors = result.meta.errors
-    .filter((error) => !(error.component === 'Details' && error.path === '/children' && error.code === 'missing-required'))
-    .map((error) => [error.component, error.path].filter(Boolean).join(' ') + `: ${error.message}`);
-  const namedError = complete ? namedArgumentError(source, result.meta) : null;
+  const parser = parserFor(extensions);
+  let result = parser.parse(source);
+  let errors = parserErrors(result);
+  let namedError = complete ? namedArgumentError(source, result.meta) : null;
+  // external: #8670 The spec allows inline children, so a program that parses clean without a root is the same program inside `root = Stack([...])`. Only a clean program is read that way: wrapping one with other errors would replace their messages with new ones.
+  if (complete && !result.root && !result.rootExpression && !namedError && !errors.length && /[A-Za-z_$][\w$]*\s*\(/.test(source)) {
+    const wrapped = parser.parse(`root = Stack([\n${source}\n])`);
+    const wrappedErrors = parserErrors(wrapped);
+    const wrappedChildren = wrapped.root?.props.children;
+    const wrappedUnusable = wrapped.meta.incomplete
+      || wrapped.meta.unresolved.length
+      || Object.keys(wrapped.stateDeclarations).length
+      || wrapped.queryStatements.length
+      || wrapped.mutationStatements.length
+      || wrapped.root?.typeName !== 'Stack'
+      || !Array.isArray(wrappedChildren)
+      || wrappedChildren.length === 0;
+    if (!wrappedErrors.length && !wrappedUnusable) {
+      result = wrapped;
+      errors = wrappedErrors;
+      namedError = null;
+    }
+  }
   const unused: string[] = [];
   if (complete) {
     if (result.meta.unresolved.length) errors.push(`Undefined names: ${result.meta.unresolved.join(', ')}`);

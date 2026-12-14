@@ -43,6 +43,27 @@ describe('parseUiBlock', () => {
     expect(parseUiBlock('root = Text("x")', true).kind).toBe('invalid');
   });
 
+  test('a rootless program that parses clean is read inside a Stack (#8670)', () => {
+    const parsed = parseUiBlock('Choice("next", ["Reboot now", "Later"], "What next?")', true);
+    if (parsed.kind !== 'ready') throw new Error(`expected ready, got ${parsed.kind}`);
+    expect(childrenOf(parsed.root).map((child) => child.typeName)).toEqual(['Choice']);
+    const several = parseUiBlock('Text("first")\nText("second")', true);
+    if (several.kind !== 'ready') throw new Error(`expected ready, got ${several.kind}`);
+    expect(childrenOf(several.root).map((child) => child.typeName)).toEqual(['Text', 'Text']);
+  });
+
+  test('a rootless program that does not parse clean inside a Stack stays invalid', () => {
+    expect(parseUiBlock('missing', true)).toEqual({ kind: 'invalid', errors: ['The block needs root = Stack([...])'] });
+    expect(parseUiBlock('c = Choice("q", ["A"])', true).kind).toBe('invalid');
+    expect(parseUiBlock('$state = 1\nText("hi")', true).kind).toBe('invalid');
+    expect(parseUiBlock('// see Foo(bar)', true).kind).toBe('invalid');
+    expect(parseUiBlock('Text("a "b" c")', true)).toEqual({ kind: 'invalid', errors: [STRAY_QUOTE_ERROR] });
+  });
+
+  test('a rootless stream stays empty until it is complete', () => {
+    expect(parseUiBlock('Choice("next", ["Reboot now", "Lat', false).kind).toBe('empty');
+  });
+
   test('a closed fence cut mid-statement is invalid, never a block with a missing value', () => {
     expect(parseUiBlock('root = Stack([KeyValue([{label: "Budget", value:', true).kind).toBe('invalid');
   });
