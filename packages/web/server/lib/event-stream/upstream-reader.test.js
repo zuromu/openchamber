@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createUpstreamSseReader } from './upstream-reader.js';
+import { createUpstreamSseReader, MAX_UPSTREAM_EVENT_BYTES } from './upstream-reader.js';
 
 afterEach(() => vi.useRealTimers());
 
-function createSseResponse({ blocks = [], signal, holdOpen = false }) {
+function createSseResponse({ blocks = [], signal, holdOpen = false, onCancel }) {
   const encoder = new TextEncoder();
   let index = 0;
 
@@ -32,6 +32,9 @@ function createSseResponse({ blocks = [], signal, holdOpen = false }) {
               };
               signal.addEventListener('abort', onAbort, { once: true });
             });
+          },
+          async cancel() {
+            onCancel?.();
           },
         };
       },
@@ -93,6 +96,53 @@ describe('createUpstreamSseReader', () => {
       data: { sessionID: 's1', title: 't' },
     });
     expect(reader.getLastEventId()).toBe('evt-1');
+  });
+
+  it('reports a stream error instead of buffering an unfinished event without a limit', async () => {
+    const errors = [];
+    const events = [];
+    let attempt = 0;
+    let firstBodyCanceled = false;
+    let reader;
+
+    reader = createUpstreamSseReader({
+      buildUrl: () => 'http://127.0.0.1:4096/api/event',
+      stallTimeoutMs: 0,
+      reconnectDelayMs: 0,
+      fetchImpl: async (_url, options) => {
+        attempt += 1;
+        if (attempt === 1) {
+          return createSseResponse({
+            signal: options.signal,
+            blocks: ['x'.repeat(MAX_UPSTREAM_EVENT_BYTES + 1)],
+            onCancel() {
+              firstBodyCanceled = true;
+            },
+          });
+        }
+
+        return createSseResponse({
+          signal: options.signal,
+          blocks: [
+            'data: {"id":"evt-1","type":"server.connected","properties":{}}\n\n',
+          ],
+        });
+      },
+      onError(error) {
+        errors.push(error);
+      },
+      onEvent(event) {
+        events.push(event.eventId);
+        reader.stop();
+      },
+    });
+
+    await reader.start();
+
+    expect(events).toEqual(['evt-1']);
+    expect(errors).toEqual([expect.objectContaining({ type: 'stream_error' })]);
+    expect(attempt).toBe(2);
+    expect(firstBodyCanceled).toBe(true);
   });
 
   it('reconnects a stalled stream with Last-Event-ID', async () => {

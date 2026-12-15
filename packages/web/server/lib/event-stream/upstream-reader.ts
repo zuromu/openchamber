@@ -43,6 +43,7 @@ const isTimeoutProvider = (value: TimeoutMs): value is () => number => typeof va
 export const DEFAULT_UPSTREAM_STALL_TIMEOUT_MS = 20_000;
 export const UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS = DEFAULT_UPSTREAM_STALL_TIMEOUT_MS * 3;
 export const DEFAULT_UPSTREAM_RECONNECT_DELAY_MS = 250;
+export const MAX_UPSTREAM_EVENT_BYTES = 16 * 1024 * 1024;
 const DEFAULT_UPSTREAM_RECONNECT_MAX_DELAY_MS = 5_000;
 const DEFAULT_UPSTREAM_RECONNECT_BACKOFF_MULTIPLIER = 2;
 const INITIAL_RECONNECT_DELAY_MS = 0;
@@ -213,6 +214,7 @@ export function createUpstreamSseReader({
           const decoder = new TextDecoder();
           const reader = response.body.getReader();
           let buffer = '';
+          let pendingEventBytes = 0;
 
           resetStallTimer();
 
@@ -223,12 +225,14 @@ export function createUpstreamSseReader({
             }
 
             resetStallTimer();
+            pendingEventBytes += value.byteLength;
             buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
 
             let separatorIndex = buffer.indexOf('\n\n');
             while (separatorIndex !== -1 && !stopped && !signal?.aborted) {
               const block = buffer.slice(0, separatorIndex);
               buffer = buffer.slice(separatorIndex + 2);
+              pendingEventBytes = Math.max(0, pendingEventBytes - Buffer.byteLength(block, 'utf8') - 2);
               const envelope = parseBlock(block);
               if (envelope?.payload) {
                 if (envelope.eventId && envelope.eventId.length > 0) {
@@ -243,6 +247,11 @@ export function createUpstreamSseReader({
                 });
               }
               separatorIndex = buffer.indexOf('\n\n');
+            }
+
+            if (!stopped && !signal?.aborted && pendingEventBytes > MAX_UPSTREAM_EVENT_BYTES) {
+              await reader.cancel().catch(() => {});
+              throw new Error(`Upstream SSE event exceeded ${MAX_UPSTREAM_EVENT_BYTES} bytes without an event delimiter`);
             }
           }
 
