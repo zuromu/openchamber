@@ -125,7 +125,7 @@ test('a tap on a missing file shows a toast and asks again next time', async () 
 
   stat = () => Response.json({ path: '/repo/src/gone.ts', isFile: true });
   await tap(code());
-  expect(asked).toHaveLength(2);
+  expect(asked.filter((url) => url.includes('/api/fs/stat'))).toHaveLength(2);
   expect(drawerOpened).toBe(1);
 });
 
@@ -144,6 +144,16 @@ test('a bare name finds its one file in the project', async () => {
   await tap(code());
   expect(openedPath()).toBe('/repo/src/helper.ts');
   expect(drawerOpened).toBe(1);
+});
+
+test('a short relative path finds its file deeper in the project', async () => {
+  stat = () => Response.json({ path: 'x', exists: false });
+  names = ['/repo/docs/scripts/intro.md'];
+  await render('Open `scripts/intro.md` first.');
+  await tap(code());
+  expect(openedPath()).toBe('/repo/docs/scripts/intro.md');
+  expect(drawerOpened).toBe(1);
+  expect(toasts()).toEqual([]);
 });
 
 test('a failed name lookup and a name several files share do not read as missing', async () => {

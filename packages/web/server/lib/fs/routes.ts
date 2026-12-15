@@ -823,8 +823,8 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
   const workspaceFileNames = createWorkspaceFileNameIndex({ spawn: startGit, resolveGitBinary: resolveGitBinaryForSpawn });
   app.get('/api/fs/find-by-name', async (req, res) => {
     const name = isStringInput(req.query.name) ? req.query.name.trim() : '';
-    if (!name || name.length > 255 || name === '.' || name === '..' || /[/\\*?[\]:]/.test(name)) {
-      return res.status(400).json({ error: 'A plain file name is required' });
+    if (!name || name.length > 255 || /[\\*?[\]:]/.test(name) || name.split('/').some((segment) => !segment || segment === '.' || segment === '..')) {
+      return res.status(400).json({ error: 'A file name or relative path is required' });
     }
     const project = await resolveProjectDirectory(req);
     if (!project.directory) {

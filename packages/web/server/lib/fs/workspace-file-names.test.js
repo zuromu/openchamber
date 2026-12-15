@@ -41,6 +41,14 @@ describe('createWorkspaceFileNameIndex', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('matches a short relative path by its trailing segments, not by a partial segment', async () => {
+    const nested = ['docs/scripts/intro.md', 'docs/myscripts/intro.md', 'docs/scripts/other.md', ''].join('\0');
+    const index = createWorkspaceFileNameIndex({ spawn: fakeSpawn([nested]).spawn, resolveGitBinary: () => 'git' });
+    expect(await index.find('/repo', 'scripts/intro.md')).toEqual([path.join('/repo', 'docs/scripts/intro.md')]);
+    expect(await index.find('/repo', 'docs/scripts/intro.md')).toEqual([path.join('/repo', 'docs/scripts/intro.md')]);
+    expect(await index.find('/repo', 'ripts/intro.md')).toEqual([]);
+  });
+
   it('lists again once the cached listing is older than the TTL', async () => {
     let clock = 0;
     const { spawn, calls } = fakeSpawn([listing, `${listing}src/New.ts\0`]);

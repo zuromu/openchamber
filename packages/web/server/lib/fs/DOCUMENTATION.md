@@ -384,6 +384,10 @@ Cross-built desktop apps require the target architecture's staged binary because
 
 Git startup and Windows untracked-file walks make repeated name lookups expensive, so concurrent requests share a short-lived workspace listing. A deadline and output-size cap bound the work and retained data; Git failure or a non-repository directory yields no match.
 
+### Why a short relative path matches whole trailing segments
+
+An agent names a file from its own working folder, so `scripts/intro.md` can mean `docs/scripts/intro.md`. When the joined path does not exist, the lookup matches the query's whole trailing segments against the workspace listing, while a plain name keeps the exact basename index. Matching segments and not raw suffixes keeps `ripts/intro.md` from selecting `scripts/intro.md`, and an ambiguous query still answers every match so the caller can refuse the tap instead of opening the wrong file.
+
 ### Why Windows folder reveal uses the default handler and not Explorer selection
 
 Opening a folder through its default handler respects replacement file managers. File selection inside a folder remains Explorer-specific. `windows-shell-open.ts` runs both through PowerShell `Start-Process`, and the desktop app's project header button imports the same helper so every way to open a project folder lands in the same file manager.

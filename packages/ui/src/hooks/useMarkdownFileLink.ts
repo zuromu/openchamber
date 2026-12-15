@@ -33,9 +33,7 @@ export function useOpenTappedMarkdownFile() {
     if (!reference) return;
     const runtimeKey = getRuntimeKey();
     const check = await checkFileReference(reference.resolvedPath, directory);
-    const named = check === 'missing' && !/[\\/]/.test(reference.path)
-      ? await lookupFilesByName(reference.path, directory)
-      : [];
+    const named = check === 'missing' ? await lookupFilesByName(reference.path, directory) : [];
     if (!mounted.current || !isActive() || getRuntimeKey() !== runtimeKey) return;
     if (check === 'failed' || !named || named.length > 1) toastContextFileOpenFailure(reference.resolvedPath, { reason: 'unreadable', message: null });
     else if (check === 'missing' && named.length === 0) toastContextFileOpenFailure(reference.resolvedPath, { reason: 'missing' });

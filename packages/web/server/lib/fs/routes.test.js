@@ -3875,8 +3875,9 @@ describe('GET /api/fs/find-by-name', () => {
     expect((await ask('Renderer.tsx')).body).toEqual({ paths: [path.join(repo, 'src/chat/Renderer.tsx')] });
     expect((await ask('util.ts')).body.paths.sort()).toEqual([path.join(repo, 'lib/util.ts'), path.join(repo, 'src/util.ts')].sort());
     expect((await ask('README.md')).body).toEqual({ paths: [path.join(repo, 'README.md')] });
+    expect((await ask('src/util.ts')).body).toEqual({ paths: [path.join(repo, 'src/util.ts')] });
     expect((await ask('Missing.ts')).body).toEqual({ paths: [] });
-    for (const bad of ['src/util.ts', '*.ts', '', '..']) {
+    for (const bad of ['../util.ts', 'src/../util.ts', '/src/util.ts', 'src//util.ts', '*.ts', '', '..']) {
       expect((await ask(bad)).statusCode, bad).toBe(400);
     }
   });

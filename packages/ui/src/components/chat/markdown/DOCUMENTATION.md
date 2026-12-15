@@ -147,6 +147,7 @@ The shared renderer classifies and confirms local references before opening them
 - Ordinary link hrefs are percent-decoded once. Inline code, fenced code, and path-looking link labels remain literal paths.
 - Reference suffixes are parsed before ordinary href paths are decoded. Encoded filename characters do not become line references or anchors.
 - Confirmation and clicks use the same input kind. Confirmation results distinguish hrefs from literal paths and retain directory/runtime scope.
+- A path that does not exist under the session directory falls back to the workspace listing by its whole trailing segments, so an agent's `scripts/intro.md` finds `docs/scripts/intro.md` like a bare name does. Several matches stay an ambiguous answer the caller refuses rather than opening one of them.
 - Existing file-URL handling, file classification, and final-path containment checks remain in place.
 - Ordinary local hrefs bypass prose-only filename filters. External schemes and protocol-relative URLs are rejected before decoding.
 - An identifier an extension claims (`remarkGuestLinks`) is a link with no href and `data-oc-guest-link`, which only that parser sets (`rehypeMarkdownPolicy` drops it from authored HTML). `MarkdownLink` draws it before any file, anchor or browser branch, so it never reaches file-reference classification; a claimed https link is checked against the app's own link readers at click (`guestLinkClick.ts`). The contract is in `packages/sdk/DOCUMENTATION.md`, *Links in messages*.

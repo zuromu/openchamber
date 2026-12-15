@@ -150,7 +150,7 @@ async function confirmMarkdownFile(raw: string, directory: string, inputKind: Fi
   if (!reference) return null;
   if (!isFilePathWithinDirectory(reference.resolvedPath, directory)) return reference.resolvedPath;
   if (await fileReferenceExists(reference.resolvedPath, directory)) return reference.resolvedPath;
-  return !/[\\/]/.test(reference.path) ? findUniqueFileByName(reference.path, directory) : null;
+  return findUniqueFileByName(reference.path, directory);
 }
 
 export function createMarkdownFileConfirmer(directory: string, runtimeKey: string, isVSCode: boolean, enabled: boolean) {
