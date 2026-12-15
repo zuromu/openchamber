@@ -49,7 +49,9 @@ This module contains the OpenChamber message-stream WebSocket protocol and runti
 ### Upstream reader helpers
 - `DEFAULT_UPSTREAM_STALL_TIMEOUT_MS`: default idle timeout before an attached upstream SSE fetch is aborted for reconnect.
 - `DEFAULT_UPSTREAM_RECONNECT_DELAY_MS`: default delay between upstream reconnect attempts.
+- `DEFAULT_UPSTREAM_MAX_PENDING_EVENT_CHARS`: 8 MiB of unfinished SSE event text. A peer that keeps sending bytes without an event delimiter would otherwise grow the reader's buffer without limit while it resets the stall timer on every chunk; the reader treats the overflow as a stream error and reconnects from the last complete event. Complete events are drained before the check, so an event larger than the limit is only rejected while it is still incomplete.
 - `createUpstreamSseReader(...)`: creates a start/stop reader for OpenCode SSE streams. The reader parses SSE blocks, tracks the latest `Last-Event-ID`, reconnects after closed or stalled upstream streams, and reports events through callbacks.
+- `maxPendingEventChars` overrides the pending-event limit; a non-positive or non-finite value keeps the default.
 - `reconnectDelayMs` takes a number or a function. A number is the base of the reader's exponential backoff, and the failure counter increments before the delay is computed, so the first failure waits the base delay. A function belongs to a caller that keeps its own backoff.
 
 ## Runtime behavior

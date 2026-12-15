@@ -141,6 +141,51 @@ describe('createUpstreamSseReader', () => {
     expect(reader.getLastEventId()).toBe('evt-2');
   });
 
+  it('reconnects when one pending event grows past the size limit', async () => {
+    const errors = [];
+    let attempt = 0;
+    let reader;
+
+    reader = createUpstreamSseReader({
+      buildUrl: () => 'http://127.0.0.1:4096/api/event',
+      reconnectDelayMs: 0,
+      maxPendingEventChars: 32,
+      fetchImpl: async (_url, options) => {
+        attempt += 1;
+        if (attempt === 1) {
+          return createSseResponse({
+            signal: options.signal,
+            blocks: ['x'.repeat(33)],
+          });
+        }
+
+        return createSseResponse({
+          signal: options.signal,
+          blocks: [
+            'data: {"id":"evt-1","type":"server.connected","properties":{}}\n\n',
+          ],
+        });
+      },
+      onError(error) {
+        errors.push(error);
+      },
+      onEvent() {
+        reader.stop();
+      },
+    });
+
+    await reader.start();
+
+    expect(attempt).toBe(2);
+    expect(errors).toEqual([
+      expect.objectContaining({
+        type: 'stream_error',
+        error: expect.objectContaining({ message: expect.stringContaining('32') }),
+      }),
+    ]);
+    expect(reader.getLastEventId()).toBe('evt-1');
+  });
+
   it('resolves the stall timeout for each upstream read window', async () => {
     vi.useFakeTimers();
     const events = [];

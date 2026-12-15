@@ -31,6 +31,7 @@ export interface UpstreamReaderOptions {
   reconnectDelayMs?: TimeoutMs | undefined;
   reconnectMaxDelayMs?: number;
   reconnectBackoffMultiplier?: number;
+  maxPendingEventChars?: number;
   setTimeoutImpl?: (callback: () => void, ms: number) => ReturnType<typeof setTimeout>;
   onEvent?: (event: UpstreamEvent) => void;
   onConnect?: (connection: { response: UpstreamResponse; lastEventId: string }) => void;
@@ -43,6 +44,7 @@ const isTimeoutProvider = (value: TimeoutMs): value is () => number => typeof va
 export const DEFAULT_UPSTREAM_STALL_TIMEOUT_MS = 20_000;
 export const UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS = DEFAULT_UPSTREAM_STALL_TIMEOUT_MS * 3;
 export const DEFAULT_UPSTREAM_RECONNECT_DELAY_MS = 250;
+export const DEFAULT_UPSTREAM_MAX_PENDING_EVENT_CHARS = 8 * 1024 * 1024;
 const DEFAULT_UPSTREAM_RECONNECT_MAX_DELAY_MS = 5_000;
 const DEFAULT_UPSTREAM_RECONNECT_BACKOFF_MULTIPLIER = 2;
 const INITIAL_RECONNECT_DELAY_MS = 0;
@@ -107,6 +109,7 @@ export function createUpstreamSseReader({
   reconnectDelayMs = DEFAULT_UPSTREAM_RECONNECT_DELAY_MS,
   reconnectMaxDelayMs = DEFAULT_UPSTREAM_RECONNECT_MAX_DELAY_MS,
   reconnectBackoffMultiplier = DEFAULT_UPSTREAM_RECONNECT_BACKOFF_MULTIPLIER,
+  maxPendingEventChars = DEFAULT_UPSTREAM_MAX_PENDING_EVENT_CHARS,
   setTimeoutImpl = globalThis.setTimeout,
   onEvent,
   onConnect,
@@ -212,6 +215,9 @@ export function createUpstreamSseReader({
 
           const decoder = new TextDecoder();
           const reader = response.body.getReader();
+          const pendingEventLimit = Number.isFinite(maxPendingEventChars) && maxPendingEventChars > 0
+            ? maxPendingEventChars
+            : DEFAULT_UPSTREAM_MAX_PENDING_EVENT_CHARS;
           let buffer = '';
 
           resetStallTimer();
@@ -243,6 +249,10 @@ export function createUpstreamSseReader({
                 });
               }
               separatorIndex = buffer.indexOf('\n\n');
+            }
+
+            if (buffer.length > pendingEventLimit) {
+              throw new Error(`Upstream SSE event exceeded ${pendingEventLimit} characters without an event delimiter`);
             }
           }
 
