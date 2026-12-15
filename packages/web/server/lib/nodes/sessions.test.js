@@ -182,6 +182,23 @@ describe('createNodeSessions', () => {
     expect(merged.nodes[0].projects[0]).toMatchObject({ hubProjectDirectory: '/Users/me/repo', hubProjectDirectories: ['/Users/me/repo', '/Users/me/repo-copy'] });
   });
 
+  it('matches a machine checkout to the hub project with the same path below the repository root, in any registration order', async () => {
+    const { host } = standIn({ lists: { [A]: [] }, known: [node(A, 'island')] });
+    const registered = [
+      { directory: '/Users/me/repo/docs', identity: 'github.com/me/repo' },
+      { directory: '/Users/me/repo', identity: 'github.com/me/repo' },
+    ];
+    const markFor = async (read, machinePath) => {
+      const liveOf = (id) => ({ ...host.liveOf(id), projects: host.liveOf(id).projects.map((entry) => ({ ...entry, directory: machinePath, path: machinePath })) });
+      const sessions = createNodeSessions({ host: { ...host, liveOf }, hubHolds: async () => false, readHubProjects: async () => read, logger: { warn: () => undefined } });
+      return (await sessions.mergeSessionList({ data: [] })).nodes[0].projects[0];
+    };
+    for (const read of [registered, [...registered].reverse()]) {
+      expect(await markFor(read, '/home/me/repo')).toMatchObject({ hubProjectDirectory: '/Users/me/repo' });
+      expect(await markFor(read, '/home/me/repo/docs')).toMatchObject({ hubProjectDirectory: '/Users/me/repo/docs' });
+    }
+  });
+
   it("tells this computer's name and the machine's own sidebar, with the icons and colors set there", async () => {
     const { host } = standIn({ lists: {}, known: [node(A, 'island'), node(B, 'atoll')] });
     const sidebar = { sections: [{ kind: 'builtin', id: 'projects' }], hiddenSections: ['work'] };

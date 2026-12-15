@@ -50,6 +50,28 @@ export const isMachinePath = (directory: string) => {
   return MACHINE_PATH.test(value) && !isUnderNodesRoot(value) && !isSpaceKey(value);
 };
 
+const pathSegments = (directory: string) => directory.replace(/\\/g, '/').split('/').filter(Boolean);
+
+export const closestHubProjectDirectory = (machineDirectory: string, hubDirectories: readonly string[]): string | null => {
+  const machine = pathSegments(machineDirectory);
+  let closest: string | null = null;
+  let closestShared = -1;
+  let closestDepth = Infinity;
+  for (const directory of hubDirectories) {
+    const hub = pathSegments(directory);
+    let shared = 0;
+    while (shared < machine.length && shared < hub.length && machine[machine.length - 1 - shared] === hub[hub.length - 1 - shared]) shared++;
+    const better = shared > closestShared
+      || (shared === closestShared && (hub.length < closestDepth || (hub.length === closestDepth && directory < (closest ?? ''))));
+    if (better) {
+      closest = directory;
+      closestShared = shared;
+      closestDepth = hub.length;
+    }
+  }
+  return closest;
+};
+
 export interface NodeSessionsHost {
   known(): Promise<NodeRecord[]>;
   liveOf(nodeId: string): { reach: NodeReach; route: NodeRoute['kind'] | null; status: NodeLiveStatus | null; projects: NodeProjectEntry[] | null; sidebar?: NodeSidebarEntry | null };
@@ -297,7 +319,7 @@ export function createNodeSessions({ host, hubName, readHubProjects, hubHolds, c
               color: project.color,
               identity: project.identity,
               ...(isIdentityUnread(project) && { identityUnread: true }),
-              hubProjectDirectory: project.identity ? byIdentity.get(project.identity)?.[0] ?? null : null,
+              hubProjectDirectory: project.identity ? closestHubProjectDirectory(project.directory, byIdentity.get(project.identity) ?? []) : null,
               hubProjectDirectories: project.identity ? byIdentity.get(project.identity) ?? [] : [],
               ...(kept.has(project.directory) && { startsInWorktree: true }),
               worktreeDetails: project.worktrees.flatMap(({ directory, ...details }) => {
