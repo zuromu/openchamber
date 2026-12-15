@@ -29,7 +29,7 @@ const createNodeSessions = (options) => {
   } };
 };
 
-const standIn = ({ lists, reach = {}, route = 'ssh', known = [node(A, 'island'), node(B, 'box')], blocked = false, holds = {}, paged = false, satellites = {} }) => {
+const standIn = ({ lists, reach = {}, route = 'ssh', known = [node(A, 'island'), node(B, 'box')], blocked = false, holds = {}, paged = false, satellites = {}, projects = [{ directory: '/home/me/repo', name: 'repo', identity: 'github.com/me/repo', defaultBranch: 'main', worktrees: [{ directory: '/home/me/repo-fix', branch: 'fix' }] }] }) => {
   const requests = [];
   const host = {
     known: async () => known,
@@ -37,7 +37,7 @@ const standIn = ({ lists, reach = {}, route = 'ssh', known = [node(A, 'island'),
       reach: reach[nodeId] ?? 'online',
       route,
       status: { slots: { total: 2, busy: 1, free: 1 }, satellite: satellites[nodeId] },
-      projects: [{ directory: '/home/me/repo', name: 'repo', identity: 'github.com/me/repo', defaultBranch: 'main', worktrees: [{ directory: '/home/me/repo-fix', branch: 'fix' }] }],
+      projects,
     }),
     request: async (nodeId, request) => {
       requests.push({ nodeId, path: request.path });
@@ -170,6 +170,36 @@ describe('createNodeSessions', () => {
     now += 2_000;
     await sessions.mergeSessionList({ data: [] });
     expect(requests).toHaveLength(4);
+  });
+
+  it('prefers the hub project at the repository root even when a nested one is registered first', async () => {
+    const { host } = standIn({ lists: {}, known: [node(A, 'island')], projects: [
+      { directory: '/home/ian/Infra', name: 'Infra', identity: 'github.com/me/infra', defaultBranch: 'main', worktrees: [] },
+    ] });
+    const sessions = createNodeSessions({ host, hubHolds: async () => false, readHubProjects: async () => [
+      { directory: '/Users/me/Infra/Projects/debug/Desktop', identity: 'github.com/me/infra', worktrees: [{ directory: '/Users/me/Infra' }] },
+      { directory: '/Users/me/Infra', identity: 'github.com/me/infra', worktrees: [] },
+    ], logger: { warn: () => undefined } });
+    const merged = await sessions.mergeSessionList({ data: [] });
+    expect(merged.nodes[0].projects[0]).toMatchObject({
+      hubProjectDirectory: '/Users/me/Infra',
+      hubProjectDirectories: ['/Users/me/Infra', '/Users/me/Infra/Projects/debug/Desktop'],
+    });
+  });
+
+  it('matches a machine checkout to the hub project at the same subpath of the repository', async () => {
+    const { host } = standIn({ lists: {}, known: [node(A, 'island')], projects: [
+      { directory: '/home/ian/Infra/docs', name: 'docs', identity: 'github.com/me/infra', defaultBranch: 'main', worktrees: [{ directory: '/home/ian/Infra', branch: 'main' }] },
+    ] });
+    const sessions = createNodeSessions({ host, hubHolds: async () => false, readHubProjects: async () => [
+      { directory: '/Users/me/Infra', identity: 'github.com/me/infra', worktrees: [] },
+      { directory: '/Users/me/Infra/docs', identity: 'github.com/me/infra', worktrees: [{ directory: '/Users/me/Infra' }] },
+    ], logger: { warn: () => undefined } });
+    const merged = await sessions.mergeSessionList({ data: [] });
+    expect(merged.nodes[0].projects[0]).toMatchObject({
+      hubProjectDirectory: '/Users/me/Infra/docs',
+      hubProjectDirectories: ['/Users/me/Infra/docs', '/Users/me/Infra'],
+    });
   });
 
   it('names every hub project of the same repository on the machine\'s checkout', async () => {

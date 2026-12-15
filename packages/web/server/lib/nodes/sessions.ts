@@ -62,9 +62,26 @@ export interface HubProject {
   directory: string;
   identity: string | null;
   identityUnread?: boolean;
+  worktrees?: { directory: string }[];
 }
 
 const isIdentityUnread = (project: { identity: string | null; identityUnread?: boolean | undefined }) => project.identityUnread ?? project.identity === null;
+
+const slashPath = (value: string) => value.replace(/\\/g, '/').replace(/\/+$/, '') || '/';
+
+const repositorySubpath = (project: HubProject): string => {
+  const directory = slashPath(project.directory);
+  const root = (project.worktrees ?? [])
+    .map((worktree) => slashPath(worktree.directory))
+    .filter((worktree) => worktree !== directory && directory.startsWith(`${worktree}/`))
+    .sort((left, right) => right.length - left.length)[0];
+  return root ? directory.slice(root.length + 1) : '';
+};
+
+const rankHubProjects = (hub: HubProject[], project: HubProject): HubProject[] => {
+  const wanted = repositorySubpath(project);
+  return [...hub].sort((left, right) => Number(repositorySubpath(right) === wanted) - Number(repositorySubpath(left) === wanted));
+};
 
 const isRecord = (value: unknown): value is { [key: string]: unknown } => z.object({}).passthrough().safeParse(value).success;
 const sortTimeSchema = z.object({ time: z.object({ updated: z.number() }) });
@@ -250,13 +267,13 @@ export function createNodeSessions({ host, hubName, readHubProjects, hubHolds, c
   };
 
   const readHubProjectsByIdentity = async () => {
-    const byIdentity = new Map<string, string[]>();
+    const byIdentity = new Map<string, HubProject[]>();
     const unread: string[] = [];
     try {
       for (const project of await readHubProjects()) {
         if (project.identityUnread) unread.push(project.directory);
         if (!project.identity) continue;
-        byIdentity.set(project.identity, [...(byIdentity.get(project.identity) ?? []), project.directory]);
+        byIdentity.set(project.identity, [...(byIdentity.get(project.identity) ?? []), project]);
       }
     } catch {
       return null;
@@ -266,7 +283,7 @@ export function createNodeSessions({ host, hubName, readHubProjects, hubHolds, c
 
   const markOf = async (nodes: NodeRecord[]) => {
     const read = await readHubProjectsByIdentity();
-    const byIdentity = read?.byIdentity ?? new Map<string, string[]>();
+    const byIdentity = read?.byIdentity ?? new Map<string, HubProject[]>();
     const lists = new Map(index.snapshot().map((entry) => [entry.key, entry]));
     return nodes.map((node) => {
       const live = host.liveOf(node.id);
@@ -282,12 +299,13 @@ export function createNodeSessions({ host, hubName, readHubProjects, hubHolds, c
         route: live.route === null ? null : publicKind(live.route),
         slots: live.status?.slots ?? null,
         ...(live.projects === null && { projectsKnown: false }),
-        ...(read && (live.projects === null || live.projects.some(isIdentityUnread)) && { hubProjects: Object.fromEntries(byIdentity) }),
+        ...(read && (live.projects === null || live.projects.some(isIdentityUnread)) && { hubProjects: Object.fromEntries([...byIdentity].map(([identity, projects]) => [identity, projects.map((entry) => entry.directory)])) }),
         ...((!read || read.unread.length > 0) && { hubProjectsUnread: read?.unread ?? true }),
         ...(live.sidebar && { sidebar: live.sidebar }),
         ...(hubName && { hubName: hubName() }),
         projects: (live.projects ?? []).flatMap((project) => {
           try {
+            const hub = project.identity ? rankHubProjects(byIdentity.get(project.identity) ?? [], project) : [];
             return [{
               directory: nodeKeyOf(node.id, project.directory),
               ...(project.projectId && { projectId: project.projectId }),
@@ -297,8 +315,8 @@ export function createNodeSessions({ host, hubName, readHubProjects, hubHolds, c
               color: project.color,
               identity: project.identity,
               ...(isIdentityUnread(project) && { identityUnread: true }),
-              hubProjectDirectory: project.identity ? byIdentity.get(project.identity)?.[0] ?? null : null,
-              hubProjectDirectories: project.identity ? byIdentity.get(project.identity) ?? [] : [],
+              hubProjectDirectory: hub[0]?.directory ?? null,
+              hubProjectDirectories: hub.map((entry) => entry.directory),
               ...(kept.has(project.directory) && { startsInWorktree: true }),
               worktreeDetails: project.worktrees.flatMap(({ directory, ...details }) => {
                 try {
