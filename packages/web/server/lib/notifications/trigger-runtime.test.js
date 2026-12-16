@@ -186,19 +186,45 @@ describe('error notification on v2 step failures', () => {
     data: { sessionID, assistantMessageID: id, error },
   })[0];
 
-  it('announces a failed turn, but not one the user interrupted', async () => {
+  it('announces nothing for a failed attempt, but not one the user interrupted', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { runtime, emitDesktopNotification } = makeRuntime();
 
     await runtime.maybeSendPushForTrigger(stepFailed('ses_4', 'msg_4', { type: 'aborted', message: 'Step interrupted' }));
     expect(emitDesktopNotification).not.toHaveBeenCalled();
 
+    // the same step may be retried: one failed attempt is not a failed turn
     await runtime.maybeSendPushForTrigger(stepFailed('ses_5', 'msg_5', {
       type: 'provider.transport',
       message: 'Timed out waiting for response data',
     }));
+    expect(emitDesktopNotification).not.toHaveBeenCalled();
+  });
+
+  it('announces once when the execution fails after a retried step', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { runtime, emitDesktopNotification } = makeRuntime();
+    const executionFailed = (sessionID, error) => translateWireEvent({
+      type: 'session.execution.failed',
+      id: `evt_${sessionID}`,
+      created: 4,
+      data: { sessionID, error },
+    });
+
+    await runtime.maybeSendPushForTrigger(stepFailed('ses_8', 'msg_8', {
+      type: 'provider.transport',
+      message: 'Timed out waiting for response data',
+    }));
+    expect(emitDesktopNotification).not.toHaveBeenCalled();
+
+    for (const event of executionFailed('ses_8', {
+      type: 'provider.transport',
+      message: 'Timed out waiting for response data',
+    })) {
+      await runtime.maybeSendPushForTrigger(event);
+    }
     expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
-    expect(emitDesktopNotification.mock.calls[0][0]).toMatchObject({ kind: 'error' });
+    expect(emitDesktopNotification.mock.calls[0][0]).toMatchObject({ kind: 'error', sessionId: 'ses_8' });
   });
 
   it('announces exhausted auto-resume attempts and provider execution failures', async () => {

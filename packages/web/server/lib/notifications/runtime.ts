@@ -714,7 +714,10 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         if (!isPushOnly(payload)) sendToChannels({ kind: 'ready', title, body, tag: `ready-${sessionId}`, sessionId, directory: notificationDirectory, sessionName }, settings);
       }
 
-      if (info?.role === 'assistant' && info?.finish === 'error' && sessionId) {
+      // a failed step is an attempt OpenCode may retry: its message carries
+      // no `turnEnded`, and only the execution's terminal failure
+      // (`session.error`) does, so a recoverable attempt notifies nothing
+      if (info?.role === 'assistant' && info?.finish === 'error' && sessionId && payload.properties?.turnEnded === true) {
         if (jsonField(info.error, 'type') === 'aborted') {
           return;
         }
