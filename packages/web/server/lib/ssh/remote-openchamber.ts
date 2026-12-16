@@ -23,6 +23,9 @@ const REMOTE_BIN_CANDIDATES = [
 
 export const shellQuote = (value: string | number) => `'${String(value).replace(/'/g, `'\\''`)}'`;
 
+const usesUserInstallPrefix = (binPath: string) =>
+  binPath.replace(/\\/g, '/').includes('/.openchamber/npm-global/bin/');
+
 export const parseVersionToken = (raw: string) => {
   for (const token of String(raw).split(/\s+/)) {
     const candidate = token.trim().replace(/^v/, '').replace(/[,)]+$/g, '');
@@ -139,6 +142,7 @@ export const startRemoteOpenChamber = async (run: RunRemote, { binPath, port, bi
   }
   if (bindHost === '0.0.0.0' && !password) throw new Error('Exposing the remote server to its network requires a UI password');
   let envPrefix = `PATH="${REMOTE_PATH_PREFIX}:$PATH" OPENCHAMBER_RUNTIME=ssh-remote`;
+  if (usesUserInstallPrefix(binPath)) envPrefix += ` npm_config_prefix="${REMOTE_USER_PREFIX}"`;
   if (opencodePath) envPrefix += ` OPENCODE_BINARY=${shellQuote(opencodePath)}`;
   if (password) envPrefix += ` OPENCHAMBER_UI_PASSWORD=${shellQuote(password)}`;
   if (accountApiUrl) envPrefix += ` OPENCHAMBER_ACCOUNT_API_URL=${shellQuote(accountApiUrl)}`;
