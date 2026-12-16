@@ -75,6 +75,29 @@ const relay = (mayDeliver: () => Promise<boolean>) => {
   });
 };
 
+const isEventStream = (incoming: http.IncomingMessage) =>
+  String(incoming.headers['content-type'] ?? '').startsWith('text/event-stream');
+
+// An answer over the limit must be a clean error, never a 200 with a body cut off part way.
+const readBoundedBody = async (incoming: http.IncomingMessage, maxBytes: number): Promise<Buffer | null> => {
+  const declared = Number(incoming.headers['content-length']);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    incoming.resume();
+    return null;
+  }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of incoming) {
+    size += (chunk as Buffer).length;
+    if (size > maxBytes) {
+      incoming.destroy();
+      return null;
+    }
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks, size);
+};
+
 export const createGuestOpenCodeProvider = ({ currentGuest, buildOpenCodeUrl, getOpenCodeAuthHeaders }: GuestOpenCodeProviderOptions) => {
   const leases = new Map<string, Lease>();
   let listening: Promise<ListeningProvider> | null = null;
@@ -135,8 +158,25 @@ export const createGuestOpenCodeProvider = ({ currentGuest, buildOpenCodeUrl, ge
           for (const [name, value] of Object.entries(incoming.headers)) {
             if (value !== undefined && name !== 'set-cookie' && (name === 'content-encoding' || shouldForwardProxyResponseHeader(name))) response.setHeader(name, value);
           }
-          response.writeHead(status);
-          pipeline(incoming, relay(mayDeliver), response).then(resolve, reject);
+          if (isEventStream(incoming)) {
+            response.writeHead(status);
+            pipeline(incoming, relay(mayDeliver), response).then(resolve, reject);
+            return;
+          }
+          const settle = async () => {
+            const body = await readBoundedBody(incoming, GUEST_REQUEST_RESPONSE_MAX);
+            if (body === null) {
+              answer(response, 502, 'RESPONSE_TOO_LARGE', 'The OpenCode response exceeds the transfer limit.');
+              return;
+            }
+            if (!await mayDeliver()) {
+              answer(response, 403, 'NOT_GRANTED', 'OpenCode access is no longer approved.');
+              return;
+            }
+            response.writeHead(status);
+            response.end(body);
+          };
+          settle().then(resolve, reject);
         });
         upstream.setTimeout(GUEST_REQUEST_TIMEOUT_MS, () => upstream.destroy(new Error('OpenCode request stalled.')));
         upstream.once('error', reject);
