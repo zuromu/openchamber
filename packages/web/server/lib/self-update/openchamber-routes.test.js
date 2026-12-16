@@ -752,6 +752,21 @@ describe('OpenChamber update that fails to install', () => {
     expect(dependencies.gracefulShutdown).not.toHaveBeenCalled();
   });
 
+  it('tells a container install that the running server needs a restart, and stays up', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    packageManager.getUpdateCommand.mockReturnValue('true');
+    const { app, dependencies } = createApp({ openchamberDataDir: dataDir, environment: { CONTAINER: '1' } });
+    childProcess.spawn.mockReturnValue({ unref: vi.fn() });
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    const answer = await request(app).post('/api/openchamber/update-install').expect(200);
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(answer.body).toMatchObject({ success: true, autoRestart: false, restartRequired: true });
+    expect(dependencies.gracefulShutdown).not.toHaveBeenCalled();
+    expect(dependencies.process.exit).not.toHaveBeenCalled();
+  });
+
   it('marks the failure from the systemd job, whose server keeps running', async () => {
     childProcess.spawnSync.mockReturnValue({ status: 0, stdout: '', stderr: '' });
     packageManager.getUpdateCommand.mockReturnValue('false');

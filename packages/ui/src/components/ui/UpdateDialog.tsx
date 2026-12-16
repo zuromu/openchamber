@@ -20,7 +20,7 @@ import { formatCanaryBuild, parseCanaryVersion } from '@/lib/updateChannel';
 import { formatReleaseDate, linkReleaseNoteMentions, parseReleaseNotesMarkdown, type ReleaseNotesContent } from '@/components/update/releaseNotes';
 import { ReleaseNotesBody } from '@/components/update/ReleaseNotesBody';
 
-type WebUpdateState = 'idle' | 'updating' | 'restarting' | 'reconnecting' | 'error' | 'failed';
+type WebUpdateState = 'idle' | 'updating' | 'restarting' | 'reconnecting' | 'restart-required' | 'error' | 'failed';
 
 interface UpdateDialogProps {
   open: boolean;
@@ -243,6 +243,10 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
     const applied = await waitForUpdateApplied(result.target, info?.currentVersion);
 
     if (applied.status === 'applied') {
+      if (result.restartRequired) {
+        setWebUpdateState('restart-required');
+        return;
+      }
       window.location.reload();
     } else if (applied.status === 'install-failed' || applied.status === 'unchanged') {
       setWebUpdateState('failed');
@@ -257,7 +261,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
     void handleOpenExternal(mobileUpdateUrl);
   }, [handleOpenExternal, mobileUpdateUrl]);
 
-  const isWebUpdating = webUpdateState !== 'idle' && webUpdateState !== 'error' && webUpdateState !== 'failed';
+  const isWebUpdating = webUpdateState !== 'idle' && webUpdateState !== 'error' && webUpdateState !== 'failed' && webUpdateState !== 'restart-required';
   const installFailure = webUpdateState === 'failed' && stillRunningVersion !== null
     ? t('updateDialog.error.installFailed', { version: describeVersion(stillRunningVersion, info?.version) })
     : null;
@@ -357,6 +361,17 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
               <p className="mt-2 text-xs text-muted-foreground">
                 {t('updateDialog.status.autoReloadHint')}
               </p>
+            </div>
+          )}
+
+          {isWebRuntime && webUpdateState === 'restart-required' && (
+            <div className="rounded-lg bg-surface-elevated/30 p-5 border border-border">
+              <div className="flex items-center gap-3">
+                <Icon name="restart" className="h-5 w-5 text-[var(--primary-base)]" />
+                <div className="typography-ui-label text-foreground">
+                  {t('updateDialog.status.restartRequired')}
+                </div>
+              </div>
             </div>
           )}
 
@@ -576,7 +591,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
               </Button>
             )}
 
-            {isWebRuntime && webUpdateState === 'failed' && (
+            {isWebRuntime && (webUpdateState === 'failed' || webUpdateState === 'restart-required') && (
               <button
                 onClick={() => onOpenChange(false)}
                 className="flex items-center justify-center gap-2 px-5 py-2 rounded-md text-sm font-medium border border-[var(--border)] text-foreground hover:bg-[var(--interactive-hover)] transition-colors"
@@ -585,7 +600,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
               </button>
             )}
 
-            {isWebRuntime && !isWebUpdating && webUpdateState !== 'failed' && !desktopHostInstall && (
+            {isWebRuntime && !isWebUpdating && webUpdateState !== 'failed' && webUpdateState !== 'restart-required' && !desktopHostInstall && (
               <button
                 onClick={handleWebUpdate}
                 disabled={needsNewerOpenCode}

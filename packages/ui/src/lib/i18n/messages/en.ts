@@ -3606,6 +3606,7 @@ export const dict = {
   'updateDialog.status.installingUpdate': 'Installing update...',
   'updateDialog.status.serverRestarting': 'Server restarting...',
   'updateDialog.status.waitingForServer': 'Waiting for server...',
+  'updateDialog.status.restartRequired': 'Update installed. Restart OpenChamber to run the new version.',
   'updateDialog.status.autoReloadHint': 'The page will reload automatically when the update is complete.',
   'updateDialog.fallback.updateViaTerminal': 'Or update via terminal:',
   'updateDialog.fallback.runAsRoot': 'Run on the server as root:',

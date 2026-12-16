@@ -4,6 +4,7 @@ import { runtimeFetch } from './runtime-fetch';
 const installResponse = z.object({
   success: z.literal(true),
   autoRestart: z.boolean().optional(),
+  restartRequired: z.boolean().optional(),
   updateOwner: z.string().optional(),
   version: z.string().min(1).optional(),
 });
@@ -20,7 +21,7 @@ const npmPermissionResponse = errorResponse.extend({
 
 type UpdateTarget = { owner: 'electron'; version: string } | { owner: 'package-manager' };
 type InstallResult =
-  | { success: true; autoRestart: boolean; target: UpdateTarget }
+  | { success: true; autoRestart: boolean; restartRequired?: true; target: UpdateTarget }
   | { success: false; error?: string; unwritableDirectory?: string };
 type AppliedResult =
   | { status: 'applied' }
@@ -51,7 +52,9 @@ export async function installWebUpdate(fetchUpdate = runtimeFetch): Promise<Inst
       if (!data.version) return { success: false };
       return { success: true, autoRestart: data.autoRestart !== false, target: { owner: 'electron', version: data.version } };
     }
-    return { success: true, autoRestart: data.autoRestart !== false, target: { owner: 'package-manager' } };
+    const result: Extract<InstallResult, { success: true }> = { success: true, autoRestart: data.autoRestart !== false, target: { owner: 'package-manager' } };
+    if (data.restartRequired) result.restartRequired = true;
+    return result;
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : undefined };
   }

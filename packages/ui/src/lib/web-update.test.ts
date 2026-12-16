@@ -19,6 +19,13 @@ describe('browser host updates', () => {
     expect(await installWebUpdate(async () => Response.json({}))).toEqual({ success: false });
   });
 
+  test('reports a container install that needs a manual restart instead of a reload', async () => {
+    const result = await installWebUpdate(async () => Response.json({
+      success: true, autoRestart: false, restartRequired: true,
+    }));
+    expect(result).toEqual({ success: true, autoRestart: false, restartRequired: true, target: { owner: 'package-manager' } });
+  });
+
   test('preserves the denied npm directory for localized update guidance', async () => {
     const error = "Can't write to /usr/local/bin.\nRun the update as root: sudo openchamber update";
     expect(await installWebUpdate(async () => Response.json({

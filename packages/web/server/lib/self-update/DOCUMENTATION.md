@@ -100,6 +100,11 @@ proof of a restart and does not count.
       foreground server without a service manager `installBlocked:
       'service-manager'`, so clients show manual steps in place of an Update
       button.
+    - In a container the server cannot restart itself: the install runs
+      detached and the server keeps answering with the old code. The answer
+      says `restartRequired: true` with `autoRestart: false`, and the update
+      dialog stops at "restart OpenChamber" once the new version is on disk
+      instead of reloading the page as if it were already running.
     - Desktop-managed hosts delegate authenticated Web update requests to the Electron main process, which checks, downloads, and applies the update through `electron-updater` before restarting the host. A host installed from a Linux `.deb` or `.rpm` asks for the administrator password on its own screen, so its check reports `installBlocked: 'desktop-host'` and the install route answers 409 `DESKTOP_UPDATE_LOCAL_ONLY` before anything stops; clients say to update on that computer.
     - Foreground servers running under a systemd unit queue installation in
       a separate transient unit and restart the configured service afterwards.
@@ -170,3 +175,12 @@ say it. The npm server installs that release from the registry, so
 `bun publish`, with no change to the website API, the R2 mirror or the release
 workflows. npm (even with `engine-strict`) and bun install a package whose
 `engines` names OpenCode.
+
+### Why a container install reports a restart instead of exiting
+
+The container has no restart the server can perform itself: the official image's
+entrypoint runs the server directly, so exiting ends the container rather than
+starting the new code again. A supervisor that would restart it cannot be told
+apart from a plain `docker run`. The install therefore stays detached and the
+server online, and the dialog says that a restart is needed; the deployment's
+own restart (or a `docker restart`) then loads the new version.

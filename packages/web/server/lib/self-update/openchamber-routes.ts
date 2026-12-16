@@ -369,10 +369,11 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
       if (isContainer) {
         res.json({
           success: true,
-          message: 'Update starting, server will stay online',
+          message: 'Update starting; restart OpenChamber after it finishes to run the new version',
           version: updateInfo.version,
           packageManager: pm,
           autoRestart: false,
+          restartRequired: true,
         });
 
         setTimeout(() => {
