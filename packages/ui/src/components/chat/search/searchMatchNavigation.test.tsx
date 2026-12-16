@@ -32,7 +32,7 @@ describe('search navigation over a virtualized reply', () => {
     let scrollTop: number;
     let scrolls: number;
 
-    const rect = (top: number, height: number): DOMRect => ({ top, height, bottom: top + height, left: 0, right: 100, width: 100, x: 0, y: top, toJSON: () => ({}) });
+    const rect = (top: number, height: number, left = 0): DOMRect => ({ top, height, bottom: top + height, left, right: left + 100, width: 100, x: left, y: top, toJSON: () => ({}) });
     const rowTop = (element: Element | null): number => Number(element?.closest('[data-at]')?.getAttribute('data-at') ?? 0) * ROW - scrollTop;
 
     const mount = () => {
@@ -107,7 +107,7 @@ describe('search navigation over a virtualized reply', () => {
             configurable: true,
             value(this: Range) {
                 const holder = this.startContainer.parentElement;
-                return rect(rowTop(holder) + Number(holder?.getAttribute('data-y') ?? 190), 20);
+                return rect(rowTop(holder) + Number(holder?.getAttribute('data-y') ?? 190), 20, Number(holder?.getAttribute('data-x') ?? 0));
             },
         });
         const globals = {
@@ -244,6 +244,24 @@ describe('search navigation over a virtualized reply', () => {
         show({ kind: 'index', index: 0 });
         run();
         expect(Math.abs(rowTop(chat.querySelector('[data-at="5"]')) + 30 - (12 + VIEWPORT - 12) / 2)).toBeLessThanOrEqual(1);
+    });
+
+    test('a match in a box that scrolls sideways is brought into view horizontally', () => {
+        const lefts = new WeakMap<HTMLElement, number>();
+        const wide = (element: HTMLElement) => element.hasAttribute('data-wide');
+        Object.defineProperties(dom.HTMLElement.prototype, {
+            scrollWidth: { configurable: true, get(this: HTMLElement) { return wide(this) ? 400 : 0; } },
+            clientWidth: { configurable: true, get(this: HTMLElement) { return wide(this) ? 100 : 0; } },
+            scrollLeft: {
+                configurable: true,
+                get(this: HTMLElement) { return lefts.get(this) ?? 0; },
+                set(this: HTMLElement, value: number) { if (wide(this)) lefts.set(this, Math.min(Math.max(0, value), 300)); },
+            },
+        });
+        rows = [{ html: '<div data-box="40" data-wide style="overflow-x: auto"><div data-markdown-content><p data-x="300">quokka</p></div></div>' }];
+        show({ kind: 'index', index: 0 });
+        run();
+        expect(chat.querySelector<HTMLElement>('[data-wide]')?.scrollLeft).toBe(300);
     });
 
     test('the match lands between the top fade and a floating composer', () => {

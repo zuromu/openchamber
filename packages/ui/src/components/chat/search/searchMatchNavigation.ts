@@ -70,18 +70,27 @@ const listMatches = (rows: readonly MessageRow[], target: SearchTarget, terms: r
     }));
 };
 
-const isScrollBox = (element: HTMLElement): boolean => (
-    element.scrollHeight > element.clientHeight && /(auto|scroll)/.test(getComputedStyle(element).overflowY)
+type Axis = 'x' | 'y';
+
+const AXIS = {
+    x: { overflow: 'overflowX', scroll: 'scrollWidth', client: 'clientWidth', position: 'scrollLeft' },
+    y: { overflow: 'overflowY', scroll: 'scrollHeight', client: 'clientHeight', position: 'scrollTop' },
+} as const;
+
+const isScrollBox = (element: HTMLElement, axis: Axis): boolean => (
+    element[AXIS[axis].scroll] > element[AXIS[axis].client] && /(auto|scroll)/.test(getComputedStyle(element)[AXIS[axis].overflow])
 );
 
-const scrollTo = (box: HTMLElement, distance: number): boolean => {
+const scrollTo = (box: HTMLElement, axis: Axis, distance: number): boolean => {
     if (Math.abs(distance) <= 1) return false;
-    const before = box.scrollTop;
-    box.scrollTop += distance;
-    return Math.abs(box.scrollTop - before) > 0.5;
+    const before = box[AXIS[axis].position];
+    box[AXIS[axis].position] += distance;
+    return Math.abs(box[AXIS[axis].position] - before) > 0.5;
 };
 
 const middleOf = (rect: DOMRect): number => rect.top + rect.height / 2;
+
+const middleXOf = (rect: DOMRect): number => rect.left + rect.width / 2;
 
 const visibleMiddle = (scrollNode: HTMLElement): number => {
     const bounds = scrollNode.getBoundingClientRect();
@@ -106,9 +115,12 @@ const shownRect = (scrollNode: HTMLElement, range: Range): DOMRect => {
 const centerRange = (scrollNode: HTMLElement, range: Range): boolean => {
     let moved = false;
     for (let box = range.startContainer.parentElement; box && box !== scrollNode && scrollNode.contains(box); box = box.parentElement) {
-        if (isScrollBox(box)) moved = scrollTo(box, middleOf(range.getBoundingClientRect()) - middleOf(box.getBoundingClientRect())) || moved;
+        const bounds = box.getBoundingClientRect();
+        const target = range.getBoundingClientRect();
+        if (isScrollBox(box, 'y')) moved = scrollTo(box, 'y', middleOf(target) - middleOf(bounds)) || moved;
+        if (isScrollBox(box, 'x')) moved = scrollTo(box, 'x', middleXOf(target) - middleXOf(bounds)) || moved;
     }
-    return scrollTo(scrollNode, middleOf(shownRect(scrollNode, range)) - visibleMiddle(scrollNode)) || moved;
+    return scrollTo(scrollNode, 'y', middleOf(shownRect(scrollNode, range)) - visibleMiddle(scrollNode)) || moved;
 };
 
 const walkPast = (scrollNode: HTMLElement, from: MessageRow, toward: 'below' | 'above'): void => {
