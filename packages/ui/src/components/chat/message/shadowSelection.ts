@@ -1,6 +1,6 @@
 // external: https://developer.mozilla.org/en-US/docs/Web/API/Selection/getRangeAt Shadow selections can expose host ranges; use the widget range for geometry.
 
-import { trimSelectionValue } from './selectionMarkdown';
+import { trimSelectionValue } from './selectionText';
 
 interface ShadowSelection {
     readonly isCollapsed: boolean;

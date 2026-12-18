@@ -1,9 +1,11 @@
 import { getMarkdownSelectionText, serializeRenderedMarkdown } from '../markdown/selectionMarkdown';
 import { cloneSelectionAncestor, cloneSelectionContent } from '../markdown/selectionRange';
+import { normalizeLineBreaks, trimSelectionValue } from './selectionText';
+import { resolveShadowSelectionRange } from './shadowSelection';
 
-const normalizeLineBreaks = (value: string): string => value.replace(/\r\n?/g, '\n');
+export { trimSelectionValue } from './selectionText';
+
 const isElement = (node: Node | null): node is Element => node?.nodeType === 1;
-export const trimSelectionValue = (value: string): string => normalizeLineBreaks(value).trim();
 
 export const formatCodeSelectionMarkdown = (code: string, language = ''): string => {
   const normalizedCode = normalizeLineBreaks(code).replace(/\n$/, '');
@@ -13,16 +15,19 @@ export const formatCodeSelectionMarkdown = (code: string, language = ''): string
 };
 
 export const rangeToMarkdown = (range: Range, plainText: string): string => {
-  const markdown = getMarkdownSelectionText(range);
+  // A selection inside a shadow root reaches the document as a collapsed
+  // range over the host, so serialize the range the shadow root reports.
+  const sourceRange = resolveShadowSelectionRange(range, plainText) ?? range;
+  const markdown = getMarkdownSelectionText(sourceRange);
   if (markdown !== null) return markdown;
-  const fragment = cloneSelectionContent(range);
-  const start = isElement(range.startContainer) ? range.startContainer : range.startContainer.parentElement;
+  const fragment = cloneSelectionContent(sourceRange);
+  const start = isElement(sourceRange.startContainer) ? sourceRange.startContainer : sourceRange.startContainer.parentElement;
   const card = start?.closest('[data-streamdown="code-block"]') ?? start?.closest('pre');
-  if (card?.contains(range.endContainer)) {
-    let current: Node | null = range.commonAncestorContainer;
+  if (card?.contains(sourceRange.endContainer)) {
+    let current: Node | null = sourceRange.commonAncestorContainer;
     if (current.nodeType === 3) current = current.parentNode;
     while (isElement(current)) {
-      const shell = cloneSelectionAncestor(range, current);
+      const shell = cloneSelectionAncestor(sourceRange, current);
       shell.appendChild(fragment);
       fragment.replaceChildren(shell);
       if (current === card) break;

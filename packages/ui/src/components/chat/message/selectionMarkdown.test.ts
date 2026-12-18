@@ -55,7 +55,7 @@ const codeWrapper = (lines: string[], language = 'ts'): TestNode => element('div
 ], { streamdown: 'code-block' });
 
 const dom = new Window();
-Object.assign(globalThis, { document: dom.document });
+Object.assign(globalThis, { document: dom.document, Element: dom.Element });
 
 const selectionNodesToMarkdown = (nodes: TestNode[], plainText: string): string => {
   const root = document.createElement('div');
@@ -121,6 +121,47 @@ describe('rangeToMarkdown', () => {
       '',
       'Following explanation',
     ));
+  });
+
+  test('serializes the text selected inside a shadow root instead of the collapsed host range', () => {
+    const card = document.createElement('div');
+    card.setAttribute('data-streamdown', 'code-block');
+    const body = document.createElement('div');
+    body.setAttribute('data-streamdown', 'code-block-body');
+    body.setAttribute('data-language', 'diff');
+    const host = document.createElement('diffs-container');
+    body.appendChild(host);
+    card.appendChild(body);
+    document.body.appendChild(card);
+
+    const shadow = host.attachShadow({ mode: 'open' });
+    const line = document.createElement('span');
+    line.textContent = multiline('-const answer = 1;', '+const answer = 2;');
+    shadow.appendChild(line);
+
+    const shadowRange = document.createRange();
+    shadowRange.selectNodeContents(line);
+    Object.defineProperty(shadow, 'getSelection', {
+      value: () => ({
+        isCollapsed: false,
+        rangeCount: 1,
+        toString: () => line.textContent ?? '',
+        getRangeAt: () => shadowRange,
+      }),
+      configurable: true,
+    });
+
+    // What window.getSelection() reports for a selection inside the shadow
+    // root: a collapsed range over the host's light-DOM container.
+    const hostRange = document.createRange();
+    hostRange.setStart(body, 0);
+    hostRange.setEnd(body, 0);
+
+    try {
+      expect(rangeToMarkdown(hostRange, line.textContent ?? '')).toContain('+const answer = 2;');
+    } finally {
+      card.remove();
+    }
   });
 });
 
