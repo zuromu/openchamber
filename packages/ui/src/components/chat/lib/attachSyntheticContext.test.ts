@@ -79,6 +79,14 @@ const subagentReport = (id: string): ChatMessageEntry => entry({
     metadata: { source: 'subagent', childID: 'ses_child', agent: 'general', state: 'completed' },
 });
 
+const nativeBackgroundResult = (id: string): ChatMessageEntry => entry({
+    id,
+    sessionID: SESSION,
+    role: 'synthetic',
+    time: { created: 1 },
+    text: '<background-result kind="subagent" sessionID="ses_child" state="completed" description="review">\nLooks good\n</background-result>',
+});
+
 const sessionReport = (id: string): ChatMessageEntry => entry({
     id,
     sessionID: SESSION,
@@ -158,6 +166,19 @@ describe('attachSyntheticContext', () => {
 
         expect(result.map((message) => message.info.id)).toEqual(['u1', 's2', 'a1']);
         expect(result[1]).toBe(report);
+    });
+
+    test('keeps a native background result as its own entry without OpenChamber metadata', () => {
+        const report = nativeBackgroundResult('s2');
+        const result = attachSyntheticContext([
+            userMessage('u1', 'hello'),
+            step('a1', 'tool-calls'),
+            report,
+            step('a2', 'stop'),
+        ]);
+
+        expect(result.map((message) => message.info.id)).toEqual(['u1', 'a1', 's2', 'a2']);
+        expect(result[2]).toBe(report);
     });
 
     test('keeps context minted before the prompt on it when the context lands just after', () => {

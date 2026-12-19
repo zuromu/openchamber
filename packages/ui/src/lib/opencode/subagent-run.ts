@@ -1,7 +1,7 @@
 
 import { z } from "zod"
 
-import { unwrapBackgroundResult } from "./background-result"
+import { readBackgroundResultEnvelope, unwrapBackgroundResult } from "./background-result"
 import { ascendingIdCreatedAt } from "./ids"
 import type { Message, Metadata, Part, Session, SyntheticMessage, ToolPart } from "./model"
 import { optionalText } from "./toolInputSchemas"
@@ -28,16 +28,30 @@ const runMetadataSchema = z.object({
   state: z.enum(["running", "completed", "error", "cancelled"]),
 })
 
+const reportState = (state: string | undefined): SubagentRunState => {
+  switch (state?.toLowerCase()) {
+    case "running": return "running"
+    case "error": case "failed": return "error"
+    case "cancelled": case "canceled": return "cancelled"
+    default: return "completed"
+  }
+}
+
 export function readSubagentRun(message: Message): SubagentRun | undefined {
   if (message.role !== "synthetic") return undefined
   const parsed = runMetadataSchema.safeParse(message.metadata ?? {})
-  if (!parsed.success) return undefined
+  const envelope = readBackgroundResultEnvelope(message.text)
+  const native = envelope?.native && envelope.kind === "subagent" ? envelope : undefined
+  const childSessionID = parsed.success ? parsed.data.childID : native?.attributes.sessionID?.trim()
+  if (!childSessionID) return undefined
   const run: SubagentRun = {
-    childSessionID: parsed.data.childID,
-    agent: parsed.data.agent,
-    state: parsed.data.state,
-    description: message.description,
-    output: unwrapBackgroundResult(message.text, "subagent") ?? message.text,
+    childSessionID,
+    agent: parsed.success ? parsed.data.agent : native?.attributes.agent,
+    state: parsed.success ? parsed.data.state : reportState(native?.attributes.state),
+    description: parsed.success
+      ? message.description
+      : native?.attributes.description ?? message.description,
+    output: native?.body ?? unwrapBackgroundResult(message.text, "subagent") ?? message.text,
     reportedAt: message.time.created,
   }
   if (calledReports.has(message)) run.called = true

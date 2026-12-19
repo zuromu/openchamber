@@ -45,6 +45,18 @@ describe("readSubagentRun", () => {
     expect(readSubagentRun(report({ text }))?.output).toBe("## Findings\n\nNone.")
   })
 
+  test("reads a native background report from its envelope when OpenChamber metadata is absent", () => {
+    const text = '<background-result kind="subagent" sessionID="ses_child" state="failed" description="review changes">\n## Findings\n\nNone.\n</background-result>'
+    expect(readSubagentRun(report({ text, metadata: undefined }))).toEqual({
+      childSessionID: "ses_child",
+      agent: undefined,
+      state: "error",
+      description: "review changes",
+      output: "## Findings\n\nNone.",
+      reportedAt: 20,
+    })
+  })
+
   test("keeps text without the envelope as is", () => {
     expect(readSubagentRun(report({ text: "plain" }))?.output).toBe("plain")
   })
