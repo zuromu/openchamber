@@ -577,6 +577,19 @@ const applyDraftTargetSelectionDefaults = (
 
   const configDirectory = resolveDraftConfigDirectory(draft, selectedProject)
 
+  const savedDraftModel = draft.workDraftId
+    ? useSelectionStore.getState().getSessionModelSelection(draft.workDraftId)
+    : null
+  const restoreDraftModel = (): boolean => {
+    if (!savedDraftModel) return false
+    const config = useConfigStore.getState()
+    const provider = config.providers.find((entry) => entry.id === savedDraftModel.providerId)
+    if (!provider?.models.some((model) => model.id === savedDraftModel.modelId)) return false
+    config.setProvider(savedDraftModel.providerId)
+    config.setModel(savedDraftModel.modelId)
+    return true
+  }
+
   if (previousDraft?.open && previousDraft.draftId === draft.draftId && previousDraft.target === draft.target) {
     const previousProject = previousDraft.target !== 'project' ? null
       : projects.find((project) => project.id === previousDraft.selectedProjectId)
@@ -590,7 +603,7 @@ const applyDraftTargetSelectionDefaults = (
   const projectChanged = !previousDraft || previousDraft.target !== draft.target
     || previousDraft.selectedProjectId !== draft.selectedProjectId
   const applyDefaults = () => {
-    if (!projectChanged) return
+    if (!projectChanged || savedDraftModel) return
     const currentProject = selectedProject?.path
       ? useProjectsStore.getState().projects.find((project) => normalizePath(project.path) === normalizePath(selectedProject.path))
       : undefined
@@ -631,8 +644,9 @@ const applyDraftTargetSelectionDefaults = (
       || current.currentSessionId || !current.newSessionDraft.open
       || current.newSessionDraft.draftId !== draft.draftId
       || current.newSessionDraft.target !== draft.target
-      || current.newSessionDraft.selectedProjectId !== draft.selectedProjectId
-      || useConfigStore.getState().selectionSource === 'manual'
+      || current.newSessionDraft.selectedProjectId !== draft.selectedProjectId) return
+    if (restoreDraftModel()) return
+    if (useConfigStore.getState().selectionSource === 'manual'
       || useConfigStore.getState().agentSelectionSource === 'manual'
       || useConfigStore.getState().currentVariantSelection.override !== undefined) return
     applyDefaults()
@@ -1807,7 +1821,10 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
             }
             resolveSessionCreated(true)
             setPendingDraftSend(sessionId, { draftId: draft.draftId, sessionCreated: true })
-            if (draft.workDraftId) void useSessionDraftsStore.getState().discard(draft.workDraftId, { final: true }).catch(() => undefined)
+            if (draft.workDraftId) {
+              useSelectionStore.getState().clearSessionSelections(draft.workDraftId)
+              void useSessionDraftsStore.getState().discard(draft.workDraftId, { final: true }).catch(() => undefined)
+            }
             const createdDirectory = finishDraftSession(draft, created, createDirectory) ?? sessionDirectory
             if (createdDirectory !== normalizePath(sessionDirectory)) {
               adoptSessionMove(sessionId, sessionDirectory, createdDirectory)

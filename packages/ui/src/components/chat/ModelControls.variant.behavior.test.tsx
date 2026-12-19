@@ -72,6 +72,8 @@ const overrideWrites: Array<{ override: VariantChoice; inherited: VariantChoice 
 /** Every model remembered as the last chat pick. */
 const lastSelectedWrites: string[] = [];
 const pendingModelWrites: string[] = [];
+/** Every model selection saved for a session or draft: `<key>:<provider>/<model>`. */
+const modelSelectionWrites: string[] = [];
 
 type ConfigState = {
   directoryScoped: Record<string, FolderCatalog>;
@@ -222,7 +224,9 @@ const useSelectionStore = create<SelectionState>((set, get) => ({
   })),
   getAgentModelForSession: () => ({ providerId: PROVIDER_ID, modelId: MODEL_ID }),
   getAgentModelVariantForSession: () => get().savedVariant,
-  saveSessionModelSelection: () => undefined,
+  saveSessionModelSelection: (sessionId, providerId, modelId) => {
+    modelSelectionWrites.push(`${sessionId}:${providerId}/${modelId}`);
+  },
   sessionPickedModels: new Map(),
   getSessionModelPick: (sessionId) => get().sessionPickedModels.get(sessionId) ?? null,
   captureSessionModelPickSettlement: (sessionId) => () => set((state) => {
@@ -247,7 +251,11 @@ const useSelectionStore = create<SelectionState>((set, get) => ({
   },
 }));
 
-type SessionUIState = { currentSessionId: string | null; getDirectoryForSession: () => string };
+type SessionUIState = {
+  currentSessionId: string | null;
+  newSessionDraft?: { open: boolean; workDraftId?: string };
+  getDirectoryForSession: () => string;
+};
 const useSessionUIStore = create<SessionUIState>(() => ({
   currentSessionId: SESSION_ID,
   getDirectoryForSession: () => '/workspace/project',
@@ -527,11 +535,12 @@ describe('ModelControls effort restore', () => {
     overrideWrites.length = 0;
     lastSelectedWrites.length = 0;
     pendingModelWrites.length = 0;
+    modelSelectionWrites.length = 0;
     latestUserChoice = null;
     knownElsewhere = nothingKnownElsewhere();
     setSessionRecord(undefined);
     forcePreserveManualOverride = null;
-    useSessionUIStore.setState({ currentSessionId: SESSION_ID });
+    useSessionUIStore.setState({ currentSessionId: SESSION_ID, newSessionDraft: undefined });
     useUIStore.setState({ isMobile: false, isModelSelectorOpen: false, lastUsedEfforts: {} });
     useSelectionStore.setState({
       savedVariant: undefined,
@@ -1450,6 +1459,22 @@ describe('ModelControls effort restore', () => {
 
         expect(useConfigStore.getState().currentModelId).toBe(MODEL_ID);
         expect(useSelectionStore.getState().getSessionModelPick(SESSION_ID)).toEqual({ providerId: PROVIDER_ID, modelId: MODEL_ID });
+      } finally {
+        await cleanup();
+      }
+    });
+
+    test('a model picked in an unsent draft is saved for the draft', async () => {
+      withModels();
+      useSessionUIStore.setState({ currentSessionId: null, newSessionDraft: { open: true, workDraftId: 'draft-unsent' } });
+      useConfigStore.setState({ currentModelId: OTHER_MODEL_ID });
+      const { dom, cleanup } = await renderModelControls();
+      try {
+        await act(async () => dom.container.querySelector<HTMLButtonElement>('.model-controls__model-trigger')?.click());
+        const modelButton = Array.from(dom.container.querySelectorAll<HTMLButtonElement>('button:not(.model-controls__model-trigger)'))
+          .find((button) => button.textContent?.trim() === MODEL_ID);
+        await act(async () => modelButton?.click());
+        expect(modelSelectionWrites).toContain(`draft-unsent:${PROVIDER_ID}/${MODEL_ID}`);
       } finally {
         await cleanup();
       }

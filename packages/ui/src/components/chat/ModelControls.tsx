@@ -384,6 +384,9 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     }, [agents.length, currentAgentName, currentModelId, currentProviderId, isReady, providers.length, selection]);
 
     const currentSessionId = useSessionUIStore((s) => selection ? null : s.currentSessionId);
+    const draftSelectionKey = useSessionUIStore((s) => (selection || s.currentSessionId || !s.newSessionDraft?.open
+        ? null
+        : s.newSessionDraft.workDraftId ?? null));
     const sync = useSync();
 
     const getSessionModelSelection = useSelectionStore((state) => state.getSessionModelSelection);
@@ -701,11 +704,13 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 if (agentName) {
                     saveAgentModelForSession(currentSessionId, agentName, providerId, modelId);
                 }
+            } else if (draftSelectionKey) {
+                saveSessionModelSelection(draftSelectionKey, providerId, modelId);
             }
 
             return 'applied';
         },
-        [providers, currentProviderId, currentModelId, setProvider, setModel, currentSessionId, saveAgentModelForSession, saveSessionModelSelection, controlledSessionId, selection],
+        [providers, currentProviderId, currentModelId, setProvider, setModel, currentSessionId, draftSelectionKey, saveAgentModelForSession, saveSessionModelSelection, controlledSessionId, selection],
     );
 
     const getModelVariantOptions = React.useCallback((providerId: string, modelId: string) => {
