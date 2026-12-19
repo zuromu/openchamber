@@ -1,7 +1,7 @@
 
 import { z } from "zod"
 
-import { unwrapBackgroundResult } from "./background-result"
+import { readBackgroundResultEnvelope, unwrapBackgroundResult } from "./background-result"
 import { ascendingIdCreatedAt } from "./ids"
 import type { Message, Metadata, Part, Session, SyntheticMessage, ToolPart } from "./model"
 import { optionalText } from "./toolInputSchemas"
@@ -28,15 +28,45 @@ const runMetadataSchema = z.object({
   state: z.enum(["running", "completed", "error", "cancelled"]),
 })
 
+const envelopeRunSchema = z.object({
+  sessionID: z.string().min(1),
+  state: z.enum(["running", "completed", "error", "cancelled"]),
+  description: z.string().optional(),
+})
+
+/** What a run says about itself: its metadata, or the envelope OpenCode writes when the metadata is absent. */
+function readRunSource(message: SyntheticMessage):
+  | { childSessionID: string; agent?: string; state: SubagentRunState; description?: string }
+  | undefined {
+  const parsed = runMetadataSchema.safeParse(message.metadata ?? {})
+  if (parsed.success) {
+    return {
+      childSessionID: parsed.data.childID,
+      agent: parsed.data.agent,
+      state: parsed.data.state,
+      description: message.description,
+    }
+  }
+  const envelope = readBackgroundResultEnvelope(message.text)
+  if (!envelope || envelope.kind !== "subagent") return undefined
+  const attributes = envelopeRunSchema.safeParse(envelope.attributes)
+  if (!attributes.success) return undefined
+  return {
+    childSessionID: attributes.data.sessionID,
+    state: attributes.data.state,
+    description: message.description ?? attributes.data.description,
+  }
+}
+
 export function readSubagentRun(message: Message): SubagentRun | undefined {
   if (message.role !== "synthetic") return undefined
-  const parsed = runMetadataSchema.safeParse(message.metadata ?? {})
-  if (!parsed.success) return undefined
+  const source = readRunSource(message)
+  if (!source) return undefined
   const run: SubagentRun = {
-    childSessionID: parsed.data.childID,
-    agent: parsed.data.agent,
-    state: parsed.data.state,
-    description: message.description,
+    childSessionID: source.childSessionID,
+    agent: source.agent,
+    state: source.state,
+    description: source.description,
     output: unwrapBackgroundResult(message.text, "subagent") ?? message.text,
     reportedAt: message.time.created,
   }

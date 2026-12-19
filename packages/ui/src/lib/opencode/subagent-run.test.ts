@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
+import { isBackgroundReportEntry, isSkippedTimelineMessage } from "@/components/chat/lib/timelineRoles"
 import type { AssistantMessage, Session, SyntheticMessage, ToolPart } from "./model"
 import {
   findSubagentCancellation,
@@ -43,6 +44,38 @@ describe("readSubagentRun", () => {
   test("unwraps the background-result envelope OpenCode 2.4 sends", () => {
     const text = '<background-result kind="subagent" sessionID="ses_child" state="completed" description="review changes">\n## Findings\n\nNone.\n</background-result>'
     expect(readSubagentRun(report({ text }))?.output).toBe("## Findings\n\nNone.")
+  })
+
+  test("reads the envelope attributes when OpenCode sends no metadata", () => {
+    const text = '<background-result kind="subagent" sessionID="ses_child" state="completed" description="review changes">\n## Findings\n\nNone.\n</background-result>'
+    expect(readSubagentRun(report({ text, metadata: undefined }))).toEqual({
+      childSessionID: "ses_child",
+      state: "completed",
+      description: "review changes",
+      output: "## Findings\n\nNone.",
+      reportedAt: 20,
+    })
+  })
+
+  test("a running envelope keeps its state and the message description wins", () => {
+    const text = '<background-result kind="subagent" sessionID="ses_child" state="running" description="from the tag">\nworking\n</background-result>'
+    expect(readSubagentRun(report({ text, metadata: undefined }))).toMatchObject({
+      childSessionID: "ses_child",
+      state: "running",
+      description: "review changes",
+    })
+  })
+
+  test("a shell envelope is not read as a subagent run", () => {
+    const text = '<background-result kind="shell" id="job_1" state="completed" command="sleep 1">\n5 minutes elapsed\n</background-result>'
+    expect(readSubagentRun(report({ text, metadata: undefined }))).toBeUndefined()
+  })
+
+  test("a native background-result envelope opens a turn instead of being skipped", () => {
+    const text = '<background-result kind="subagent" sessionID="ses_child" state="completed" description="review changes">\nDone\n</background-result>'
+    const native = report({ text, metadata: undefined })
+    expect(isBackgroundReportEntry(native)).toBe(true)
+    expect(isSkippedTimelineMessage(native)).toBe(false)
   })
 
   test("keeps text without the envelope as is", () => {

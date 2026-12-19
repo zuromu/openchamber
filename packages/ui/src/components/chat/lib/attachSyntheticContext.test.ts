@@ -89,6 +89,15 @@ const sessionReport = (id: string): ChatMessageEntry => entry({
     metadata: { source: 'openchamber-session', sessionID: 'ses_child', state: 'completed', title: 'Fix the toolbar' },
 });
 
+const nativeBackgroundReport = (id: string): ChatMessageEntry => entry({
+    id,
+    sessionID: SESSION,
+    role: 'synthetic',
+    time: { created: 1 },
+    text: '<background-result kind="subagent" sessionID="ses_child" state="completed" description="review">\nLooks good\n</background-result>',
+    description: 'review',
+});
+
 const step = (id: string, finish?: 'stop' | 'tool-calls'): ChatMessageEntry => {
     const info: AssistantMessage = { id, sessionID: SESSION, role: 'assistant', time: { created: 1 }, agent: 'build', providerID: 'openai', modelID: 'gpt-5' };
     if (finish) info.finish = finish;
@@ -310,6 +319,14 @@ describe('attachSyntheticContext', () => {
     test('keeps a session report after an answer as its own entry so it opens a turn', () => {
         const report = sessionReport('r1');
         const result = attachSyntheticContext([userMessage('u1', 'go'), step('a1', 'stop'), report, step('a2', 'stop')]);
+
+        expect(result.map((message) => message.info.id)).toEqual(['u1', 'a1', 'r1', 'a2']);
+        expect(result[2]).toBe(report);
+    });
+
+    test('keeps a native background result after a tool-call answer as its own entry so the wake reply opens a turn', () => {
+        const report = nativeBackgroundReport('r1');
+        const result = attachSyntheticContext([userMessage('u1', 'go'), step('a1', 'tool-calls'), report, step('a2', 'stop')]);
 
         expect(result.map((message) => message.info.id)).toEqual(['u1', 'a1', 'r1', 'a2']);
         expect(result[2]).toBe(report);
