@@ -56,26 +56,28 @@ const loadPlugin = async () => {
     hooks.get('execute.before')(event);
     return event.input;
   };
-  return { transform, beforeExecute, context: hooks.get('context') };
+  return { transform, beforeExecute, requestHook: (name) => hooks.get(name) };
 };
 
 describe('shell description plugin', () => {
   it('keeps the original shell input for free Zen turns and descriptions for other turns', async () => {
-    const { transform, context } = await loadPlugin();
-    const tool = shellTool();
-    const original = Schema.toJsonSchemaDocument(tool.input).schema;
-    transform(tool);
-    const extended = Schema.toJsonSchemaDocument(tool.input).schema;
-    const request = async (id, providerID = 'opencode', input = structuredClone(extended)) => {
-      await context({ model: { providerID, id }, tools: { shell: { input } } });
-      return input;
-    };
-    expect(await request('deepseek-v4.1-flash-free')).toEqual(original);
-    expect(await request('big-pickle')).toEqual(original);
-    expect(await request('paid')).toEqual(extended);
-    expect(await request('other-free', 'other')).toEqual(extended);
-    const foreign = { properties: { description: { type: 'string', description: 'Native field' } } };
-    expect(await request('big-pickle', 'opencode', structuredClone(foreign))).toEqual(foreign);
+    const { transform, requestHook } = await loadPlugin();
+    for (const hookName of ['context', 'compaction', 'generate']) {
+      const tool = shellTool();
+      const original = Schema.toJsonSchemaDocument(tool.input).schema;
+      transform(tool);
+      const extended = Schema.toJsonSchemaDocument(tool.input).schema;
+      const request = async (id, providerID = 'opencode', input = structuredClone(extended)) => {
+        await requestHook(hookName)({ model: { providerID, id }, tools: { shell: { input } } });
+        return input;
+      };
+      expect(await request('deepseek-v4.1-flash-free'), hookName).toEqual(original);
+      expect(await request('big-pickle'), hookName).toEqual(original);
+      expect(await request('paid'), hookName).toEqual(extended);
+      expect(await request('other-free', 'other'), hookName).toEqual(extended);
+      const foreign = { properties: { description: { type: 'string', description: 'Native field' } } };
+      expect(await request('big-pickle', 'opencode', structuredClone(foreign)), hookName).toEqual(foreign);
+    }
   });
 
   it('offers the model one more optional field and leaves the others as they were', async () => {
