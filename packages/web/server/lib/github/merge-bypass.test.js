@@ -23,6 +23,18 @@ const read = (pull, holds = rules()) => readMergeBypass({
     return { repository: { pullRequest: answer } };
   } },
 });
+const readPages = (holdsFor) => {
+  const calls = [];
+  const result = readMergeBypass({
+    owner: 'acme', repo: 'app', number: 7,
+    octokit: { graphql: async (query, variables) => {
+      if (!query.includes('MergeBypassHolds')) return { repository: { pullRequest: eligible } };
+      calls.push(variables);
+      return { repository: { pullRequest: holdsFor(calls.length, variables) } };
+    } },
+  });
+  return { calls, result };
+};
 
 describe('readMergeBypass', () => {
   it.each([
@@ -63,7 +75,7 @@ describe('readMergeBypass', () => {
   });
 
   it('counts approvals itself when a ruleset leaves the review decision empty', async () => {
-    const baseRef = { rules: { nodes: [{ parameters: { __typename: 'PullRequestParameters', requiredApprovingReviewCount: 1, requiredReviewThreadResolution: false } }, { parameters: null }] } };
+    const baseRef = { rules: { nodes: [{ parameters: { __typename: 'PullRequestParameters', requiredApprovingReviewCount: 1, requiredReviewThreadResolution: true } }, { parameters: null }] } };
     expect((await read(eligible, rules({ baseRef }))).holds).toEqual([{ kind: 'review' }]);
     expect((await read(eligible, rules({ baseRef, latestOpinionatedReviews: { nodes: [{ state: 'CHANGES_REQUESTED' }] } }))).holds).toEqual([{ kind: 'changes_requested' }]);
     expect((await read(eligible, rules({ baseRef, latestOpinionatedReviews: { nodes: [{ state: 'APPROVED' }] } }))).holds).toEqual([{ kind: 'unknown' }]);
@@ -73,5 +85,71 @@ describe('readMergeBypass', () => {
     expect((await read(eligible, new Error('no access'))).holds).toEqual([{ kind: 'unknown' }]);
     const baseRef = { rules: { nodes: [{ parameters: { requiredStatusChecks: [{ context: 'deploy' }] } }] } };
     expect((await read(eligible, rules({ baseRef, more: true, contexts: [run('build', 'SUCCESS')] }))).holds).toEqual([{ kind: 'unknown' }]);
+  });
+
+  it('reads every page of reviews, rules, threads and checks before naming holds', async () => {
+    const holds = (first) => ({
+      reviewDecision: null,
+      latestOpinionatedReviews: first
+        ? { pageInfo: { hasNextPage: true, endCursor: 'reviews-1' }, nodes: [{ state: 'COMMENTED' }] }
+        : { pageInfo: { hasNextPage: false, endCursor: 'reviews-2' }, nodes: [{ state: 'CHANGES_REQUESTED' }] },
+      reviewThreads: first
+        ? { pageInfo: { hasNextPage: true, endCursor: 'threads-1' }, nodes: [{ isResolved: true }] }
+        : { pageInfo: { hasNextPage: false, endCursor: 'threads-2' }, nodes: [{ isResolved: false }] },
+      baseRef: {
+        refUpdateRule: null,
+        rules: first
+          ? {
+            pageInfo: { hasNextPage: true, endCursor: 'rules-1' },
+            nodes: [{ parameters: { __typename: 'PullRequestParameters', requiredApprovingReviewCount: 1, requiredReviewThreadResolution: true } }],
+          }
+          : {
+            pageInfo: { hasNextPage: false, endCursor: 'rules-2' },
+            nodes: [{ parameters: { __typename: 'RequiredStatusChecksParameters', requiredStatusChecks: [{ context: 'deploy' }] } }],
+          },
+      },
+      headCommit: {
+        nodes: [{
+          commit: {
+            statusCheckRollup: {
+              contexts: first
+                ? { pageInfo: { hasNextPage: true, endCursor: 'contexts-1' }, nodes: [run('build', 'SUCCESS')] }
+                : { pageInfo: { hasNextPage: false, endCursor: 'contexts-2' }, nodes: [run('deploy', 'FAILURE')] },
+            },
+          },
+        }],
+      },
+    });
+    const { calls, result } = readPages((count) => holds(count === 1));
+    expect(await result).toEqual({
+      headSha: 'abc',
+      holds: [{ kind: 'changes_requested' }, { kind: 'checks', names: ['deploy'] }, { kind: 'conversations' }],
+    });
+    expect(calls).toEqual([
+      { owner: 'acme', repo: 'app', number: 7, reviewsCursor: null, threadsCursor: null, rulesCursor: null, contextsCursor: null },
+      { owner: 'acme', repo: 'app', number: 7, reviewsCursor: 'reviews-1', threadsCursor: 'threads-1', rulesCursor: 'rules-1', contextsCursor: 'contexts-1' },
+    ]);
+  });
+
+  it('names a required check missing from every page once the last check page is read', async () => {
+    const page = (contextsPageInfo, contexts) => rules({
+      baseRef: { refUpdateRule: { requiredApprovingReviewCount: 0, requiredStatusCheckContexts: ['build', 'deploy'], requiresConversationResolution: false } },
+      headCommit: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: contextsPageInfo, nodes: contexts } } } }] },
+    });
+    const { calls, result } = readPages((count) => count === 1
+      ? page({ hasNextPage: true, endCursor: 'c1' }, [run('build', 'SUCCESS')])
+      : page({ hasNextPage: false, endCursor: 'c2' }, [run('lint', 'SUCCESS')]));
+    expect((await result).holds).toEqual([{ kind: 'checks', names: ['deploy'] }]);
+    expect(calls[1].contextsCursor).toBe('c1');
+  });
+
+  it('says the list is incomplete when GitHub reports another page without a cursor', async () => {
+    const first = rules({
+      baseRef: { rules: { nodes: [{ parameters: { requiredStatusChecks: [{ context: 'deploy' }] } }] } },
+      headCommit: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: { hasNextPage: true }, nodes: [run('build', 'SUCCESS')] } } } }] },
+    });
+    const { calls, result } = readPages(() => first);
+    expect((await result).holds).toEqual([{ kind: 'unknown' }]);
+    expect(calls).toHaveLength(1);
   });
 });

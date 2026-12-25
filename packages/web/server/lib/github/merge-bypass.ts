@@ -41,15 +41,22 @@ const eligibilitySchema = z.object({
 });
 
 const HOLDS_QUERY = `
-query MergeBypassHolds($owner: String!, $repo: String!, $number: Int!) {
+query MergeBypassHolds($owner: String!, $repo: String!, $number: Int!, $reviewsCursor: String, $threadsCursor: String, $rulesCursor: String, $contextsCursor: String) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       reviewDecision
-      latestOpinionatedReviews(first: 100, writersOnly: true) { nodes { state } }
-      reviewThreads(first: 100) { nodes { isResolved } }
+      latestOpinionatedReviews(first: 100, after: $reviewsCursor, writersOnly: true) {
+        pageInfo { hasNextPage endCursor }
+        nodes { state }
+      }
+      reviewThreads(first: 100, after: $threadsCursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes { isResolved }
+      }
       baseRef {
         refUpdateRule { requiredApprovingReviewCount requiredStatusCheckContexts requiresConversationResolution }
-        rules(first: 100) {
+        rules(first: 100, after: $rulesCursor) {
+          pageInfo { hasNextPage endCursor }
           nodes {
             parameters {
               __typename
@@ -63,8 +70,8 @@ query MergeBypassHolds($owner: String!, $repo: String!, $number: Int!) {
         nodes {
           commit {
             statusCheckRollup {
-              contexts(first: 100) {
-                pageInfo { hasNextPage }
+              contexts(first: 100, after: $contextsCursor) {
+                pageInfo { hasNextPage endCursor }
                 nodes {
                   __typename
                   ... on CheckRun { databaseId name status conclusion startedAt checkSuite { app { databaseId } } isRequired(pullRequestNumber: $number) }
@@ -80,12 +87,23 @@ query MergeBypassHolds($owner: String!, $repo: String!, $number: Int!) {
 }
 `;
 
+const pageInfoSchema = z.object({
+  hasNextPage: z.boolean(),
+  endCursor: z.string().nullable().optional(),
+});
+
 const holdsSchema = z.object({
   repository: z.object({
     pullRequest: z.object({
       reviewDecision: z.string().nullable(),
-      latestOpinionatedReviews: z.object({ nodes: z.array(z.object({ state: z.string() })) }).nullable(),
-      reviewThreads: z.object({ nodes: z.array(z.object({ isResolved: z.boolean() })) }),
+      latestOpinionatedReviews: z.object({
+        pageInfo: pageInfoSchema.optional(),
+        nodes: z.array(z.object({ state: z.string() })),
+      }).nullable(),
+      reviewThreads: z.object({
+        pageInfo: pageInfoSchema.optional(),
+        nodes: z.array(z.object({ isResolved: z.boolean() })),
+      }),
       baseRef: z.object({
         refUpdateRule: z.object({
           requiredApprovingReviewCount: z.number().nullable(),
@@ -93,6 +111,7 @@ const holdsSchema = z.object({
           requiresConversationResolution: z.boolean(),
         }).nullable(),
         rules: z.object({
+          pageInfo: pageInfoSchema.optional(),
           nodes: z.array(z.object({
             parameters: z.object({
               requiredApprovingReviewCount: z.number().optional(),
@@ -107,7 +126,7 @@ const holdsSchema = z.object({
           commit: z.object({
             statusCheckRollup: z.object({
               contexts: z.object({
-                pageInfo: z.object({ hasNextPage: z.boolean() }),
+                pageInfo: pageInfoSchema,
                 nodes: z.array(z.intersection(checkContextSchema, z.object({ isRequired: z.boolean() }))),
               }),
             }).nullable(),
@@ -154,9 +173,84 @@ function ruleHolds(pull: HoldsPull): MergeBypassHold[] {
   return holds;
 }
 
+type HoldsPage = z.infer<typeof holdsSchema>['repository']['pullRequest'];
+type HoldsConnection = 'reviews' | 'threads' | 'rules' | 'contexts';
+type HoldsPageInfo = HoldsPage['reviewThreads']['pageInfo'];
+type HoldsRule = NonNullable<NonNullable<HoldsPage['baseRef']>['rules']>['nodes'][number];
+type HoldsContext = NonNullable<NonNullable<HoldsPage['headCommit']['nodes'][number]['commit']['statusCheckRollup']>['contexts']>['nodes'][number];
+type HoldsCursors = { reviews: string | null; threads: string | null; rules: string | null; contexts: string | null };
+type HoldsSeen = { reviews: Set<string>; threads: Set<string>; rules: Set<string>; contexts: Set<string> };
+type HoldsPending = { reviews: boolean; threads: boolean; rules: boolean; contexts: boolean };
+
 const readRuleHolds = async (query: Omit<PullRequestQuery, 'octokit'>, octokit: PullRequestQuery['octokit']) => {
   try {
-    return ruleHolds(holdsSchema.parse(await octokit.graphql(HOLDS_QUERY, query)).repository.pullRequest);
+    const cursors: HoldsCursors = { reviews: null, threads: null, rules: null, contexts: null };
+    const seen: HoldsSeen = { reviews: new Set(), threads: new Set(), rules: new Set(), contexts: new Set() };
+    const pending: HoldsPending = { reviews: true, threads: true, rules: true, contexts: true };
+    const reviews: { state: string }[] = [];
+    const threads: { isResolved: boolean }[] = [];
+    const rules: HoldsRule[] = [];
+    const contexts: HoldsContext[] = [];
+    let contextsPageInfo: HoldsPageInfo = undefined;
+    let incomplete = false;
+    const advance = (connection: HoldsConnection, info: HoldsPageInfo) => {
+      if (!info?.hasNextPage) {
+        cursors[connection] = null;
+        return false;
+      }
+      if (!info.endCursor || seen[connection].has(info.endCursor)) {
+        incomplete = true;
+        return false;
+      }
+      cursors[connection] = info.endCursor;
+      seen[connection].add(info.endCursor);
+      return true;
+    };
+    let pull: HoldsPage | null = null;
+    do {
+      const page = holdsSchema.parse(await octokit.graphql(HOLDS_QUERY, {
+        ...query,
+        reviewsCursor: cursors.reviews,
+        threadsCursor: cursors.threads,
+        rulesCursor: cursors.rules,
+        contextsCursor: cursors.contexts,
+      })).repository.pullRequest;
+      pull ??= page;
+      if (pending.reviews) {
+        reviews.push(...(page.latestOpinionatedReviews?.nodes ?? []));
+        pending.reviews = advance('reviews', page.latestOpinionatedReviews?.pageInfo);
+      }
+      if (pending.threads) {
+        threads.push(...page.reviewThreads.nodes);
+        pending.threads = advance('threads', page.reviewThreads.pageInfo);
+      }
+      if (pending.rules) {
+        rules.push(...(page.baseRef?.rules?.nodes ?? []));
+        pending.rules = advance('rules', page.baseRef?.rules?.pageInfo);
+      }
+      if (pending.contexts) {
+        const pageContexts = page.headCommit.nodes[0]?.commit.statusCheckRollup?.contexts;
+        contexts.push(...(pageContexts?.nodes ?? []));
+        contextsPageInfo = pageContexts?.pageInfo;
+        pending.contexts = advance('contexts', pageContexts?.pageInfo);
+      }
+    } while (pending.reviews || pending.threads || pending.rules || pending.contexts);
+    if (!pull) return [];
+    if (pull.latestOpinionatedReviews !== null) {
+      pull.latestOpinionatedReviews = { ...pull.latestOpinionatedReviews, nodes: reviews };
+    }
+    pull.reviewThreads = { ...pull.reviewThreads, nodes: threads };
+    const baseRef = pull.baseRef;
+    const pullRules = baseRef?.rules;
+    if (baseRef && pullRules) baseRef.rules = { ...pullRules, nodes: rules };
+    const statusCheckRollup = pull.headCommit.nodes[0]?.commit.statusCheckRollup;
+    const pullContexts = statusCheckRollup?.contexts;
+    if (statusCheckRollup && pullContexts) {
+      statusCheckRollup.contexts = { ...pullContexts, nodes: contexts, pageInfo: contextsPageInfo ?? pullContexts.pageInfo };
+    }
+    const holds = ruleHolds(pull);
+    if (incomplete) holds.push({ kind: 'unknown' });
+    return holds;
   } catch {
     return [];
   }
